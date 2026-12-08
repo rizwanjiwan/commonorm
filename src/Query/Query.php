@@ -255,17 +255,22 @@ abstract class Query
         $this->refreshWhere();
     }
 
-    /** Add a bound condition for a field expression owned by generated code.
+    /** Validate a complete operand before adding its bound condition for a generated field expression.
+     * Rejected operands leave predicates, bindings, parameter numbering, and active-group ownership
+     * unchanged. Opening/replacing/closing a named group remains a separate caller-owned operation.
      * @param string $field Generated DQL expression; never request input.
-     * @param mixed $value Scalar, homogeneous list, or null.
+     * @param mixed $value Scalar, homogeneous list, or null; LIKE/NOT_LIKE require a string pattern.
      * @param \BackedEnum $comparison Generated project enum or the package's closed comparison enum.
      * @param string $type Registered DBAL binding type.
      * @return void
-     * @throws InvalidArgumentException If a list or null is used with an incompatible operator.
+     * @throws InvalidArgumentException If the complete operand is invalid for the comparison.
      */
     protected function addFilter(string $field, mixed $value, \BackedEnum $comparison, string $type): void
     {
         $comparison = Comparison::from($comparison->value);
+        if (($comparison === Comparison::LIKE || $comparison === Comparison::NOT_LIKE) && !is_string($value)) {
+            throw new InvalidArgumentException('LIKE and NOT_LIKE require string patterns.');
+        }
         if ($comparison === Comparison::ISNULL || $comparison === Comparison::ISNOTNULL) {
             if ($value !== null) {
                 throw new InvalidArgumentException('Null comparisons require a null value.');
@@ -280,13 +285,17 @@ abstract class Query
             if (!is_array($value) || !array_is_list($value)) {
                 throw new InvalidArgumentException('IN and NOT_IN require a list.');
             }
-            $parameters = [];
             $valueType = null;
             foreach ($value as $item) {
                 if ($item === null || is_array($item) || ($valueType !== null && get_debug_type($item) !== $valueType)) {
                     throw new InvalidArgumentException('Comparison lists must be homogeneous and cannot contain null.');
                 }
                 $valueType = get_debug_type($item);
+            }
+            // Binding also advances the counter and records group ownership. Do it only after
+            // every member has passed validation, so a late invalid member leaves no partial state.
+            $parameters = [];
+            foreach ($value as $item) {
                 $parameters[] = $this->bindValue($item, $type);
             }
             $condition = $parameters === []

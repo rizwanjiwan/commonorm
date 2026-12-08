@@ -266,6 +266,93 @@ class MySqlTest extends PackageTestCase
         self::assertSame(2, $repository->query()->count());
     }
 
+    /** Generated BIGINT filters keep native MySQL query state intact when shared validation rejects input.
+     * The same checks run through the inherited independently created database setup.
+     * @return void
+     * @throws \Exception If generation, schema setup, valid execution, or validation verification fails.
+     */
+    public function testBigintComparisonValidationPreservesNativeMysqlQueries(): void
+    {
+        $directory = __DIR__.'/Fixtures/comparisons';
+        $mapping = file_get_contents($directory.'/ComparisonRecord.dcm.xml.tpl');
+        $path = $this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->configuration->namespace).'.entities.ComparisonRecord.dcm.xml';
+        file_put_contents($path, str_replace('NAMESPACE', $this->configuration->namespace, $mapping));
+        $build = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        // Install concrete fixture behavior before the new manager loads repository/query return types.
+        $source = file_get_contents($directory.'/ComparisonRecordQuery.php.tpl');
+        file_put_contents($this->configuration->sourceDirectory.'/query/ComparisonRecordQuery.php', str_replace('NAMESPACE', $this->configuration->namespace, $source));
+        $manager = $this->project->beginJob();
+        $schema = new CommandTester(Application::create($this->configuration->root, $this->project)->find('orm:schema-tool:update'));
+        self::assertSame(0, $schema->execute(['--force' => true]), $schema->getDisplay());
+        $class = $this->generated('entities\\ComparisonRecord');
+        $comparison = $this->generated('Comparison');
+        self::assertSame('bigint', $manager->getClassMetadata($class)->getFieldMapping('id')->type);
+        $repository = $class::getRepository($manager);
+        foreach ([1 => 'Existing predicate', 2 => 'Existing predicate', 10 => 'Extra predicate', 20 => 'Other predicate'] as $id => $name) {
+            $repository->save((new $class())->setId($id)->setName($name));
+        }
+        foreach ([$comparison::IN, $comparison::NOT_IN] as $operator) {
+            $query = $repository->query()->filterByName('Existing predicate')->orderById();
+            $control = clone $query;
+            $before = $query->boundParameters()->toArray();
+            try {
+                $query->filterById([1, '2'], $operator);
+                self::fail('Mixed BIGINT membership operands must be rejected before binding.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('homogeneous', $exception->getMessage());
+                self::assertSame($before, $query->boundParameters()->toArray());
+            }
+            self::assertCount(2, $query->find());
+            self::assertSame(2, $query->count());
+            $copy = clone $query;
+            $valid = $operator === $comparison::IN ? [2] : [1];
+            $copy->filterById($valid, $operator);
+            $control->filterById($valid, $operator);
+            self::assertEquals($control->boundParameters()->toArray(), $copy->boundParameters()->toArray());
+            self::assertSame(2, $copy->requireOne()->getId());
+            self::assertSame(2, $query->count());
+
+            $selection = $repository->query()->filterByName('%predicate', $comparison::LIKE)->orderById();
+            $outer = $selection->boundParameters()->toArray();
+            $selection->beginSelection()->filterById(1);
+            $before = $selection->boundParameters()->toArray();
+            try {
+                $selection->filterById([1, '2'], $operator);
+                self::fail('Rejected membership must not change active group ownership.');
+            } catch (\InvalidArgumentException) {
+                self::assertSame($before, $selection->boundParameters()->toArray());
+            }
+            $selection->finishSelection();
+            self::assertSame(1, $selection->requireOne()->getId());
+            $copy = clone $selection;
+            $selection->beginSelection()->filterById(2)->finishSelection();
+            self::assertSame(2, $selection->requireOne()->getId());
+            self::assertSame(1, $copy->requireOne()->getId());
+            $selection->clearSelection();
+            self::assertSame($outer, $selection->boundParameters()->toArray());
+            self::assertSame(4, $selection->count());
+        }
+        foreach ([$comparison::LIKE, $comparison::NOT_LIKE] as $operator) {
+            $query = $repository->query()->filterByName('Existing predicate');
+            $before = $query->boundParameters()->toArray();
+            try {
+                $query->filterById(1, $operator);
+                self::fail('Numeric pattern operands must be rejected.');
+            } catch (\InvalidArgumentException) {
+                self::assertSame($before, $query->boundParameters()->toArray());
+            }
+            self::assertSame(2, $query->count());
+            $query->filterById('1%', $operator);
+            self::assertSame(1, $query->count());
+            self::assertSame($operator === $comparison::LIKE ? 1 : 2, $query->requireOne()->getId());
+            $names = $repository->query()->filterByName('Existing predicat_', $operator);
+            self::assertSame(2, $names->count());
+        }
+        $freshness = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $freshness->execute(['--check' => true]), $freshness->getDisplay());
+    }
+
     /** Release only the database allocated by this test instance.
      * @return void
      * @throws \Doctrine\DBAL\Exception If the owned database cannot be removed.

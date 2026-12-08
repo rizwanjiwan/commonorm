@@ -25,6 +25,12 @@ The commonorm directory initially contained no project files or tests. Package t
 | Focused generic audit-model MySQL regressions against both schema setups, PHP **8.5.13**, MySQL **8.4.13** | **2 tests, 33 assertions; all passed** |
 | Full suite after SQLite generated composite identifiers, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **138 tests, 6,064 assertions; all passed** |
 | Full non-MySQL suite after SQLite generated composite identifiers, host PHP **8.6.0** | **124 tests, 1,369 assertions; all passed** |
+| Baseline at `a59302a` before comparison-validation fixes, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **138 tests, 6,064 assertions; all passed** |
+| Baseline at `a59302a`, host PHP **8.6.0**, non-MySQL suite | **124 tests, 1,369 assertions; all passed** |
+| Focused comparison-validation regressions, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **40 tests, 379 assertions; all passed** |
+| Focused comparison-validation regressions, host PHP **8.6.0**, SQLite | **38 tests, 298 assertions; all passed** |
+| Full suite after comparison-validation fixes, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **178 tests, 6,443 assertions; all passed** |
+| Full non-MySQL suite after comparison-validation fixes, host PHP **8.6.0** | **162 tests, 1,667 assertions; all passed** |
 | Additional isolated local MySQL image during development | **3 native MySQL tests, 2,306 assertions; passed** |
 | Composer manifest and lock validation | `composer validate --strict` passed |
 | Separate Composer consumer with runtime dependencies only, host PHP **8.6.0** | Installed commonorm through a path repository and commonpub from its VCS main revision; list/help worked before config; generated CLI proxy and model; created/validated schema; saved and queried a row; commonpub logging and freshness check passed |
@@ -40,7 +46,7 @@ Commonpub integration tests run in fresh PHP processes to exercise its real firs
 
 ## Query guide checks
 
-All **26 PHP snippets** in the current `QUERIES.md` passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **37 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
+All **27 PHP snippets** in the current `QUERIES.md` passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **39 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
 
 ## Compound-condition checks
 
@@ -62,7 +68,7 @@ Generated-query tests exercise strict and explicit Propel pagination boundaries,
 
 Lifecycle tests cover default scope rebinding, explicit default replacement, repository ownership, once-only migration listeners, fresh job identity maps, retained caller connections/transactions, factory customization/failure, real failed-flush recovery without replay, rejection of closed injection, and reset while another project's scope is active. PHP migration dry-run and transactional-failure tests remain in the passing full suite.
 
-The expanded test process retains uniquely namespaced generated PHP classes until exit. PHPUnit sets a **256 MB test-only memory limit**; the latest full PHP 8.5 run used **201 MB**, and the host run used **150.5 MB**. Runtime application memory settings are unchanged. Composer strict validation and whitespace checks passed. These checks required no consuming-application source or configuration changes.
+The expanded test process retains uniquely namespaced generated PHP classes until exit. PHPUnit sets a **256 MB test-only memory limit**; the latest full PHP 8.5 run used **213 MB**, and the host run used **152.5 MB**. Runtime application memory settings are unchanged. Composer strict validation and whitespace checks passed. These checks required no consuming-application source or configuration changes.
 
 ## SQLite generated composite identifiers
 
@@ -78,6 +84,18 @@ The former package SQLite composite-key layout is upgraded by a native generated
 
 All **33 PHP documentation snippets** across the README and guides parsed on PHP **8.5.13**. The audit save/read/remove example from `SCHEMA.md` was also executed verbatim against models generated from its documented fields, with successful ID assignment, removal, `build --check`, and an empty follow-up schema diff. Fixture provenance and remaining SQLite limits are documented in `tests/Fixtures/audit/README.md` and `SCHEMA.md`.
 
+## Comparison validation
+
+Work started from the clean `a59302a4e2f59400ea18e0beaca90cf82f8fc7b5` revision. Both baseline commands passed before changes. The new generic fixture maps an assigned BIGINT ID, whose generated `int|string` filter accepts both individual representations. Regressions first reproduced orphaned bindings from mixed lists and accepted numeric pattern operands before the shared implementation was changed.
+
+`addFilter()` now validates all list members before binding any of them. `LIKE` and `NOT_LIKE` reject non-string operands before binding. The implementation remains in the existing shared method. It adds no consumer overrides, dependency, or separate validator abstraction, and generated field guards/signatures remain unchanged.
+
+SQLite regressions cover both membership operators with invalid second/third members, direct shared checks for late null/nested/float values, retained outer predicates and bindings, unchanged parameter numbering, execution/counting/cloning after rejection, homogeneous integer/string lists, and valid subsequent filters. Group tests cover active and completed groups, rejection while explicitly replacing a group, an otherwise empty group, independent clones, replacement, and clearing without obsolete parameters. Pattern tests reject numeric operands through generated BIGINT filters and non-string operands through the shared boundary, while preserving valid numeric strings, empty patterns, and percent/underscore behavior.
+
+Native MySQL parity tests run the generic generated BIGINT model through both package-created and independently created database setups. They check membership rejection, surviving parameters, parameter numbering, subsequent valid filters, active groups, cloning, replacement/clearing, numeric pattern rejection, and valid wildcard execution. All fixture bases come from `build`, and MySQL checks also require `build --check` to remain clean.
+
+The focused and full results are recorded above. All **34 PHP documentation snippets** across the README and guides parsed on PHP **8.5.13**. The new rejected-filter example was executed verbatim with its documented imports and a generated BIGINT mapping; the retained predicate, execution, count, clone, valid subsequent filter, and generation freshness checks passed. This guarantee applies to an individual filter call. It does not undo an earlier explicit group opening/replacement or close an unfinished group. DBAL value conversion and database execution failures remain their existing boundaries.
+
 ## Delivery limits
 
-Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The SQLite generated composite identifier changes remain uncommitted on `codex/sqlite-composite-generated-ids`. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.
+Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The comparison-validation changes remain uncommitted on `codex/comparison-validation`, based on `a59302a`. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.

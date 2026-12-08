@@ -65,6 +65,27 @@ These value rules describe scalar columns. JSON and simple-array fields accept a
 
 Values are bound through Doctrine. They are not inserted into SQL strings. Generated signatures and list validation reject incompatible values. Scalar columns require `IN` or `NOT_IN` when given a list; associative arrays and lists containing null or mixed value types are rejected.
 
+Each filter validates the complete operand before adding any bindings or conditions. A rejected list leaves existing predicates, bindings, parameter numbering, and named-group parameter ownership intact. BIGINT filters accept individual `int|string` values, but one membership list must still use a single PHP type: `[1, '2']` is rejected; `[1, 2]` and `['1', '2']` are valid.
+
+For a generated model whose `id` maps to BIGINT:
+
+```php
+$query = User::getRepository($manager)->query()->filterByName('Existing predicate');
+
+try {
+    $query->filterById([1, '2'], Comparison::IN);
+} catch (\InvalidArgumentException $exception) {
+    // Keep the existing name predicate. The rejected filter added no parameters or conditions.
+}
+
+$existing = $query->find();
+$total = $query->count();
+$selected = clone $query;
+$matchingIds = $selected->filterById([1, 2], Comparison::IN)->find();
+```
+
+The same guarantee applies to `NOT_IN`. Cloning and adding valid filters remain usable after rejection. This is the boundary of one filter call: it does not undo an earlier explicit `beginOrGroup()` that opened or replaced a named group. A valid term already in an active group survives a later rejected operand. Finish the group before executing or cloning, or complete an empty replacement to clear it, following the [group rules](#or-groups-in-concrete-queries).
+
 Empty `IN` matches no rows. Empty `NOT_IN` adds a true condition, which makes an enclosing OR group true as well. Ordinary SQL null rules still apply to a nonempty `NOT_IN`: it does not include null-valued rows automatically.
 
 Null checks on the optional phone field:
@@ -78,7 +99,9 @@ $withPhone = UserQuery::create($manager)
 
 Passing null with `NOT_EQUAL` also means `IS NOT NULL`. Passing null with a range or pattern comparison is rejected.
 
-LIKE values retain their pattern meaning:
+`LIKE` and `NOT_LIKE` require string patterns. Numeric values such as `filterById(1, Comparison::LIKE)` are rejected before binding even when that generated BIGINT filter accepts integers for other comparisons. Numeric strings such as `'1'` remain strings and are valid patterns. Null, boolean, floating-point, and array operands are not string patterns; generated parameter types may reject an incompatible argument before shared comparison validation runs.
+
+Valid string patterns retain their pattern meaning:
 
 ```php
 $matching = UserQuery::create($manager)
