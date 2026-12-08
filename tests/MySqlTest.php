@@ -7,11 +7,14 @@ namespace Tests;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use PHPUnit\Framework\Attributes\Group;
 use rizwanjiwan\commonorm\Configuration;
+use rizwanjiwan\commonorm\Console\Application;
 use rizwanjiwan\commonorm\Mapping\Xml;
 use rizwanjiwan\commonorm\Migration\SchemaProvider;
 use rizwanjiwan\commonorm\Runtime\Project;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /** Opt-in tests create/drop only a uniquely named owned MySQL database; no application data is selected. */
 #[Group('mysql')]
@@ -202,6 +205,65 @@ class MySqlTest extends PackageTestCase
         self::assertSame($previous->getConnection(), $fresh->getConnection());
         self::assertFalse($previous->isOpen());
         self::assertSame(3, $class::create()->count());
+    }
+
+    /** The generic audit mapping retains MySQL's native composite key, full-pair foreign keys, and rollback.
+     * This also runs against the independently created legacy database through the inherited suite.
+     * @return void
+     * @throws \Exception If generation, schema synchronization, persistence, or constraints fail unexpectedly.
+     */
+    public function testGenericAuditGeneratedIdentifiersPreserveMysqlGuarantees(): void
+    {
+        $template = file_get_contents(__DIR__.'/Fixtures/audit/AuditRecord.dcm.xml.tpl');
+        $path = $this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->configuration->namespace).'.entities.AuditRecord.dcm.xml';
+        file_put_contents($path, str_replace('NAMESPACE', $this->configuration->namespace, $template));
+        $build = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        // Re-read the expanded mapping graph before asking the existing schema command to add the audit table.
+        $manager = $this->project->beginJob();
+        $schema = new CommandTester(Application::create($this->configuration->root, $this->project)->find('orm:schema-tool:update'));
+        self::assertSame(0, $schema->execute(['--force' => true]), $schema->getDisplay());
+        $class = $this->generated('entities\\AuditRecord');
+        $repository = $class::getRepository($manager);
+        $first = (new $class())->setFileId(201)->setDetails('first')->setCreated(new DateTimeImmutable('2026-01-01'));
+        $second = (new $class())->setFileId(202)->setDetails('second')->setCreated(new DateTimeImmutable('2026-01-01'));
+        $repository->save($first);
+        $repository->save($second);
+        self::assertGreaterThan(0, $first->getId());
+        self::assertGreaterThan($first->getId(), $second->getId());
+        self::assertNull($repository->query()->filterById($first->getId())->filterByFileId(202)->findOne());
+        $connection = $manager->getConnection();
+        $table = $connection->createSchemaManager()->introspectTable('audit_records');
+        self::assertSame(['id', 'file_id'], $table->getPrimaryKey()->getColumns());
+        self::assertTrue($table->getColumn('id')->getAutoincrement());
+        self::assertFalse($table->hasIndex('audit_records__commonorm_identifier'));
+        self::assertSame([], (new SchemaProvider($this->project))->getUpdateSql());
+        $connection->beginTransaction();
+        try {
+            $rolledBack = (new $class())->setFileId(203)->setDetails('rolled back')->setCreated(new DateTimeImmutable('2026-01-01'));
+            $repository->save($rolledBack);
+            self::assertGreaterThan($second->getId(), $rolledBack->getId());
+            self::assertTrue($connection->isTransactionActive());
+        } finally {
+            $connection->rollBack();
+        }
+        $manager->clear();
+        self::assertSame(2, $repository->query()->count());
+        // MySQL's original composite key still permits an explicitly reused ID for a different file.
+        $explicit = (new $class())->setId($first->getId())->setFileId(204)->setDetails('explicit pair')->setCreated(new DateTimeImmutable('2026-01-01'));
+        $repository->save($explicit);
+        self::assertSame('first', $repository->query()->filterById($first->getId())->filterByFileId(201)->requireOne()->getDetails());
+        self::assertSame('explicit pair', $repository->query()->filterById($first->getId())->filterByFileId(204)->requireOne()->getDetails());
+        $connection->executeStatement('CREATE TABLE audit_references (audit_id INT NOT NULL, audit_file_id INT NOT NULL, FOREIGN KEY (audit_id, audit_file_id) REFERENCES audit_records (id, file_id))');
+        $connection->executeStatement('INSERT INTO audit_references (audit_id, audit_file_id) VALUES (?, ?)', [$first->getId(), 201]);
+        try {
+            $connection->executeStatement('INSERT INTO audit_references (audit_id, audit_file_id) VALUES (?, ?)', [$first->getId(), 202]);
+            self::fail('An existing MySQL audit ID paired with the wrong file must be rejected.');
+        } catch (ForeignKeyConstraintViolationException) {
+            self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM audit_references'));
+        }
+        $repository->remove($repository->query()->filterById($second->getId())->filterByFileId(202)->requireOne());
+        self::assertSame(2, $repository->query()->count());
     }
 
     /** Release only the database allocated by this test instance.

@@ -11,6 +11,8 @@ use rizwanjiwan\commonorm\Configuration;
 class MappingReader
 {
     /** Load one entity per conventional Doctrine mapping file.
+     * Composite identifiers may contain one generated integer component. Validate that contract
+     * here so PHP generation and physical schema preparation reject the same unsupported shapes.
      * @param Configuration $configuration Project owning the source mappings.
      * @return array<class-string, Model> Models keyed by their concrete class name.
      * @throws InvalidArgumentException If mappings are invalid or use generation features not yet supported.
@@ -78,6 +80,21 @@ class MappingReader
                     $associations[] = new Association($name, $element->getAttribute('target-entity'), $join->getAttribute('name'), $join->getAttribute('referenced-column-name') ?: 'id', $entityOptions['commonormScalarNames'][$name] ?? $name.'Id', Xml::boolean($join, 'nullable', true), in_array($name, $associationIds, true));
                 } elseif (in_array($tag, ['embedded', 'one-to-many', 'many-to-many', 'attribute-overrides', 'association-overrides', 'discriminator-column', 'discriminator-map'], true)) {
                     throw new InvalidArgumentException('Generation does not yet support '.$tag.' in '.$class.'.');
+                }
+            }
+            $identifierCount = count($associationIds);
+            $generatedFields = [];
+            foreach ($fields as $field) {
+                if ($field->identifier) { $identifierCount++; }
+                if ($field->generated) { $generatedFields[] = $field; }
+            }
+            if ($identifierCount > 1 && $generatedFields !== []) {
+                // Generation and schema commands read this same boundary. Reject unsupported shapes
+                // before either emits PHP or replaces a physical key with an ambiguous identity column.
+                $generated = $generatedFields[0];
+                if (count($generatedFields) !== 1 || !$generated->identifier || $generated->labels() !== []
+                    || !in_array($generated->type, ['integer', 'smallint', 'bigint', 'commonorm_tinyint'], true)) {
+                    throw new InvalidArgumentException('Composite identifiers require exactly one generated integer component: '.$class.'.');
                 }
             }
             $models[$class] = new Model($class, $entity->getAttribute('table') ?: strtolower(substr($class, strrpos($class, '\\') + 1)), $fields, $associations, $path);

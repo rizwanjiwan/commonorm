@@ -56,6 +56,10 @@ Model/query date values are immutable. Format them at the display/export/seriali
 
 Preserve types, lengths, nullability, defaults, unsigned flags, key order, and relationships. MySQL definitions and SQLite test adaptations have distinct limits. A passing SQLite test does not prove MySQL collation, unsigned range, or FULLTEXT behavior.
 
+For composite identifiers with one generated integer, retain `commonormGenerated` in the standard XML and rebuild bases. Generated repository `save()` supplies the native MySQL/SQLite ID on the same manager connection; do not preassign fixture IDs to work around generation. Keep the complete identifier in query predicates. Initial insertion uses DBAL, does not invoke ORM insert hooks, and requires reloading before managed updates/removal. Discard the original model after transaction rollback because its assigned PHP ID remains populated.
+
+SQLite-created tables use a single generated integer physical primary key plus a full-identifier unique index. `INTEGER PRIMARY KEY` generates values; `AUTOINCREMENT` additionally prevents automatic reuse of committed IDs after deletion. That policy does not prohibit explicit ID reuse or reuse of rolled-back allocations. Existing legacy tables retain their native allocation policy. DBAL introspection does not distinguish the keyword, so inspect actual SQLite DDL when non-reuse matters. See [generated composite identifiers](SCHEMA.md#generated-composite-identifiers).
+
 ## Migrations and fixtures
 
 1. Announce that the Propel import starts after all old migrations have been applied. Import structure; do not replay historical PHP/SQL migrations.
@@ -66,6 +70,7 @@ Preserve types, lengths, nullability, defaults, unsigned flags, key order, and r
 6. Make retries preserve completed/user-owned data when work cannot be rolled back. A failed version must remain pending. Never automatically retry a failed flush on a closed manager.
 7. Use standard Doctrine fixture interfaces and dependencies. `fixtures:load` appends; `--purge` explicitly deletes mapped data.
 8. Keep independent legacy/reference expectations while validating a migration. Do not prove a new mapping by comparing it only against a fixture schema generated from itself.
+9. Separate SQLite legacy insertion compatibility from schema freshness. A missing full-identifier unique index must appear in a reviewed migration and disappear from follow-up diffs only after application. Do not hide that difference or silently renumber duplicate IDs during physical key conversion. Test a native foreign key to `(id, file_id)` with an existing `id` paired with the wrong `file_id`; uniqueness of the single ID does not replace the complete parent-key declaration.
 
 ## Application migration checks
 

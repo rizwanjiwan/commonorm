@@ -221,7 +221,9 @@ class Generator
             .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->query->addOrderBy(".var_export($expression, true).", \$direction->value);\n        return \$this;\n    }\n";
     }
 
-    /** Generate the typed query entry point and the exceptional composite-generated-key insert.
+    /** Generate the typed query entry point and the native MySQL/SQLite composite-generated-key insert.
+     * A fresh model is inserted through the owning manager's connection because ORM cannot generate
+     * part of a composite identifier. Schema preparation supplies the native identity column.
      * @param Model $model Mapped model.
      * @return string Concrete repository base source.
      */
@@ -258,10 +260,9 @@ class Generator
                 $getters[] = 'get'.ucfirst($association->scalarName);
                 $types[] = $this->targetField($association)->type;
             }
-            $code .= '    /** Insert a database-generated component of a composite key, which ORM cannot generate.'."\n     * Existing or explicitly assigned identifiers use ordinary ORM persistence.\n     * @param \\".$model->class.' $model Matching model.'."\n     * @return void\n     * @throws \\Exception If validation, persistence, or the database insert fails.\n     */\n"
+            $code .= '    /** Insert a native MySQL/SQLite generated component of a composite identifier.'."\n     * The insert uses this manager's existing connection and transaction and populates the ID.\n     * It does not commit, retry, dispatch ORM insert hooks, or attach the new model to ORM. Reload\n     * by its complete identifier before managed updates/removal. Discard it after a rollback, which\n     * cannot undo its assigned PHP ID. Existing/explicit IDs use ordinary ORM persistence and flush.\n     * @param \\".$model->class.' $model Matching model with all other required values supplied.'."\n     * @return void\n     * @throws \\TypeError If the model belongs to another repository.\n     * @throws \\Exception If persistence, type conversion, constraints, or native insertion fails.\n     */\n"
                 .'    public function save(\\rizwanjiwan\\commonorm\\EntityInterface $model): void'."\n    {\n        \$this->assertModel(\$model);\n        if (\$model->get".ucfirst($generated->name)."() !== null) {\n            parent::save(\$model);\n            return;\n        }\n"
                 .'        $connection = $this->entityManager->getConnection();'."\n"
-                .'        if ($connection->getDatabasePlatform() instanceof \\Doctrine\\DBAL\\Platforms\\SQLitePlatform) {'."\n            throw new \\LogicException('SQLite fixtures must assign the generated component of a composite key explicitly.');\n        }\n"
                 .'        $columns = [];'."\n";
             foreach ($columns as $column) { $code .= '        $columns[] = $connection->quoteIdentifier('.var_export($column, true).");\n"; }
             $placeholders = [];
@@ -270,7 +271,7 @@ class Generator
             foreach ($getters as $position => $getter) {
                 $code .= '        $statement->bindValue('.var_export('p'.$position, true).', $model->'.$getter.'(), '.var_export($types[$position], true).");\n";
             }
-            $code .= '        $statement->executeStatement();'."\n        \$model->set".ucfirst($generated->name)."((int) \$connection->lastInsertId());\n    }\n";
+            $code .= '        $statement->executeStatement();'."\n        // Read the native identity on the same connection immediately after its successful insert.\n        \$model->set".ucfirst($generated->name)."((int) \$connection->lastInsertId());\n    }\n";
         }
         return $code."}\n";
     }

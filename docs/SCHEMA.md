@@ -127,7 +127,9 @@ Derived identifier that is also a foreign key:
 
 The importer correctly uses one-to-one when a foreign key is the sole primary key. Derived identifiers may themselves be referenced by another owning relationship.
 
-For a composite identifier with one MySQL-generated component, omit ORM's generator and declare that physical behavior using a standard option:
+### Generated composite identifiers
+
+For a composite identifier with one generated integer component, omit ORM's `<generator>` and declare that physical behavior using a standard option:
 
 ```xml
 <id name="id" column="id" type="integer">
@@ -136,7 +138,79 @@ For a composite identifier with one MySQL-generated component, omit ORM's genera
 <id name="fileId" column="file_id" type="integer"/>
 ```
 
-Doctrine ORM cannot generate one component of a composite identifier. The generated repository performs the initial MySQL insert through bound DBAL parameters and sets the returned identifier. Normal managed updates, reads, and deletes use ORM. That inserted object is not automatically attached to ORM's identity map; reload it through the repository before subsequent managed updates. SQLite fixtures must supply the generated component explicitly. Composite counts fetch only the identifier columns because Doctrine's standard count walker does not support composite identifiers.
+Doctrine ORM cannot generate one component of a composite identifier. The generated repository performs the initial MySQL or SQLite insert through bound DBAL parameters on its manager's existing connection, reads the native ID, and assigns it to the model. MySQL keeps its original physical composite primary key and native `AUTO_INCREMENT` column. Generation rejects multiple generated components, generated non-identifier fields in composite models, and non-integer generated components before writing PHP.
+
+For example, after generating an `AuditRecord` with those identifiers and a `details` field:
+
+```php
+use App\Database\entities\AuditRecord;
+
+$repository = AuditRecord::getRepository($manager);
+$audit = (new AuditRecord())->setFileId($fileId)->setDetails('Deletion recorded');
+// Set any other required mapped fields, such as a created timestamp, before saving.
+$repository->save($audit);
+$id = $audit->getId(); // Native database-generated value, populated on this object.
+
+$loaded = $repository->query()->filterById($id)->filterByFileId($fileId)->requireOne();
+$repository->remove($loaded);
+```
+
+Reads, updates, and removal still use the complete ORM identifier. The initial DBAL insert does not attach the original model to ORM or dispatch ORM insert lifecycle hooks. Reload it through the repository before managed updates/removal. A new model with an explicitly supplied ID follows ordinary ORM persistence. The generated insert does not flush unrelated pending ORM changes, open another connection, commit the caller's transaction, or retry failures. Its writes roll back with that transaction. Rollback cannot erase the ID already assigned to a PHP object; discard that object afterward. Composite counts fetch only identifier columns because Doctrine's standard count walker does not support them.
+
+#### SQLite physical layout
+
+Schema creation, update/validation, and migration generation share this adaptation:
+
+```sql
+CREATE TABLE audit_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+    file_id INTEGER NOT NULL,
+    details VARCHAR(120) NOT NULL
+);
+CREATE UNIQUE INDEX audit_records__commonorm_identifier
+    ON audit_records (id, file_id);
+```
+
+Doctrine still identifies each model by both `id` and `fileId`. SQLite's physical primary key is the generated integer, which is globally unique. The unique index retains the original identifier columns in their original order; an existing full-identifier unique index is reused. A conflicting index name fails explicitly. Other identifier columns remain non-null, and existing indexes and foreign keys remain in place.
+
+`INTEGER PRIMARY KEY` already generates IDs. `AUTOINCREMENT` changes the automatic allocation policy so a previously committed ID is not reused after its row is deleted. It does not promise gap-free IDs, and rolled-back allocations may be reused. Explicitly assigning an old ID can also reuse it after deletion. See [SQLite's identity documentation](https://www.sqlite.org/autoinc.html).
+
+The complete unique index supports a native foreign key to the full pair:
+
+```sql
+CREATE TABLE audit_references (
+    audit_id INTEGER NOT NULL,
+    audit_file_id INTEGER NOT NULL,
+    FOREIGN KEY (audit_id, audit_file_id)
+        REFERENCES audit_records (id, file_id)
+);
+```
+
+An existing `id` combined with a different `file_id` is rejected. A unique constraint/index on the complete parent pair is required for this reference; uniqueness of `id` alone does not supply that SQLite parent-key declaration. See [SQLite's foreign-key index requirements](https://www.sqlite.org/foreignkeys.html#required_and_suggested_database_indexes). This demonstrates the database constraint; generation of composite ORM associations remains unsupported.
+
+#### Existing SQLite tables
+
+Insertion compatibility and schema freshness are separate checks. A legacy table whose `id` is already an `INTEGER PRIMARY KEY` can generate IDs through the repository even if it lacks the new full-identifier unique index. Saving does not alter that table or create the missing index. `migrations:diff` exposes the addition for review; apply the reviewed migration and require empty follow-up diffs. Do not suppress it in schema comparison.
+
+A retained legacy table without the `AUTOINCREMENT` keyword keeps its existing automatic ID reuse policy. DBAL's SQLite introspection represents both forms as an auto-increment integer primary key; an empty schema diff alone does not prove the keyword is present. Inspect the actual `CREATE TABLE` SQL and test deletion/non-reuse if that guarantee is required. Commonorm-created tables include the keyword.
+
+Former commonorm SQLite tables used a physical composite key with no native generated component. Rebuild the PHP bases and review the generated SQLite migration that changes the physical key and adds the full-identifier unique index. Existing IDs are copied unchanged. If an `id` appears on multiple rows with different `file_id` values, the new SQLite primary key cannot represent those rows. Resolve that data deliberately before applying the migration. The package does not renumber or discard duplicate IDs. Keep foreign-key enforcement enabled and verify existing dependent rows as part of any reviewed table rebuild.
+
+After upgrading the package, use the application's SQLite configuration and its normal review workflow:
+
+```sh
+vendor/bin/commonorm build
+vendor/bin/commonorm build --check
+vendor/bin/commonorm orm:schema-tool:update --dump-sql
+vendor/bin/commonorm migrations:diff
+# Review the generated SQL and resolve conflicting existing identifiers before execution.
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+vendor/bin/commonorm orm:validate-schema
+vendor/bin/commonorm migrations:diff --allow-empty-diff
+```
+
+These SQLite SQL migrations are specific to SQLite; generate and review MySQL SQL separately. Recreate disposable fixture databases through the current tools when their old contents do not need to be retained.
 
 ## Indexes and MySQL table options
 

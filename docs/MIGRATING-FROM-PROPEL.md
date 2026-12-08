@@ -159,6 +159,10 @@ MySQL DDL implicitly commits. SQL migration scaffolds therefore disable the tran
 
 ## 7. Replace fixture/schema tooling
 
+For audit models with a generated component inside a composite identifier, keep the `commonormGenerated` mapping and generate repositories through `build`. The package handles native ID insertion on MySQL and SQLite using the current manager connection; application workflows can create audit records internally without fixture-assigned IDs. Reads and managed removal still use the complete identifier. See [generated composite identifiers](SCHEMA.md#generated-composite-identifiers) for the XML, save example, and transaction limits.
+
+Rebuild existing bases and review SQLite schema differences before reusing older test databases. Current SQLite tools use a generated integer primary key plus a unique index on the complete identifier. `INTEGER PRIMARY KEY` generates IDs; `AUTOINCREMENT` adds protection against automatic reuse of committed IDs after deletion. Retained legacy tables can support insertion while still lacking the full-pair unique index. Expose that difference in a reviewed migration, apply it, and require empty follow-up diffs. Former package schemas with physical composite keys need a reviewed conversion; duplicate `id` values across files block conversion and must not be silently renumbered. Inspect actual legacy DDL for its ID reuse policy. Recreate disposable fixture databases with the current tools when appropriate.
+
 ```sh
 vendor/bin/commonorm fixtures:create ExampleFixture
 ```

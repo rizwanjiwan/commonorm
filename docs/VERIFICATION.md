@@ -19,6 +19,12 @@ The commonorm directory initially contained no project files or tests. Package t
 | Baseline before schema/runtime compatibility fixes, host PHP **8.6.0**, non-MySQL suite | **73 tests, 984 assertions; all passed** |
 | Schema/runtime compatibility fixes, PHP **8.5.13**, SQLite and isolated MySQL **8.4.13** | **106 tests, 5,760 assertions; all passed** |
 | Schema/runtime compatibility fixes, host PHP **8.6.0**, non-MySQL suite | **94 tests, 1,098 assertions; all passed** |
+| Baseline before SQLite generated composite identifiers, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **106 tests, 5,760 assertions; all passed** |
+| Baseline before SQLite generated composite identifiers, host PHP **8.6.0**, non-MySQL suite | **94 tests, 1,098 assertions; all passed** |
+| Focused SQLite generated composite identifier regressions, PHP **8.5.13**, SQLite **3.46.1** | **30 tests, 271 assertions; all passed** |
+| Focused generic audit-model MySQL regressions against both schema setups, PHP **8.5.13**, MySQL **8.4.13** | **2 tests, 33 assertions; all passed** |
+| Full suite after SQLite generated composite identifiers, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **138 tests, 6,064 assertions; all passed** |
+| Full non-MySQL suite after SQLite generated composite identifiers, host PHP **8.6.0** | **124 tests, 1,369 assertions; all passed** |
 | Additional isolated local MySQL image during development | **3 native MySQL tests, 2,306 assertions; passed** |
 | Composer manifest and lock validation | `composer validate --strict` passed |
 | Separate Composer consumer with runtime dependencies only, host PHP **8.6.0** | Installed commonorm through a path repository and commonpub from its VCS main revision; list/help worked before config; generated CLI proxy and model; created/validated schema; saved and queried a row; commonpub logging and freshness check passed |
@@ -34,7 +40,7 @@ Commonpub integration tests run in fresh PHP processes to exercise its real firs
 
 ## Query guide checks
 
-All **26 PHP snippets** in the current `QUERIES.md` passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **33 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
+All **26 PHP snippets** in the current `QUERIES.md` passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **37 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
 
 ## Compound-condition checks
 
@@ -56,8 +62,22 @@ Generated-query tests exercise strict and explicit Propel pagination boundaries,
 
 Lifecycle tests cover default scope rebinding, explicit default replacement, repository ownership, once-only migration listeners, fresh job identity maps, retained caller connections/transactions, factory customization/failure, real failed-flush recovery without replay, rejection of closed injection, and reset while another project's scope is active. PHP migration dry-run and transactional-failure tests remain in the passing full suite.
 
-The expanded test process retains uniquely namespaced generated PHP classes until exit. PHPUnit now sets a **256 MB test-only memory limit**; the final full PHP 8.5 run used **189 MB**, and the host run used **148.5 MB**. Runtime application memory settings are unchanged. Composer strict validation and whitespace checks passed. These checks required no consuming-application source or configuration changes.
+The expanded test process retains uniquely namespaced generated PHP classes until exit. PHPUnit sets a **256 MB test-only memory limit**; the latest full PHP 8.5 run used **201 MB**, and the host run used **150.5 MB**. Runtime application memory settings are unchanged. Composer strict validation and whitespace checks passed. These checks required no consuming-application source or configuration changes.
+
+## SQLite generated composite identifiers
+
+The baseline, focused regressions, and complete suites passed with the exact results above. The focused audit-model regressions first reproduced the rejected insert against independent legacy SQL and both public schema creation paths before the implementation was changed. All tested model/query/repository PHP is generated through `build`; schema and migration tests execute the real CLI commands.
+
+Independent legacy DDL supports native identity insertion even without the target's composite unique index. Tests require that missing index to appear in `migrations:diff`, verify generation does not apply it, execute the reviewed migration, and then require empty follow-up diffs. The same complete-pair foreign-key tests run against freshly created tables, initial migrations, and upgraded legacy tables. They reference `(id, file_id)` and reject an existing ID paired with the wrong file. Parent deletion restrictions and enabled foreign-key checks remain active.
+
+Regressions cover distinct populated IDs on repeated inserts, immutable timestamp conversion, complete-identifier reads/updates/removal, identifier order, required non-generated components, explicit IDs, native sequence advancement, and non-reuse of committed IDs after deletion. A legacy `INTEGER PRIMARY KEY` variant without `AUTOINCREMENT` separately establishes insertion compatibility without claiming the stronger non-reuse policy. Existing full-pair unique indexes are retained, conflicting names are rejected, and invalid generated-field configurations fail before generated source is rewritten.
+
+Caller transaction tests prove the generated DBAL insert does not commit or replace the connection. PHP data-migration tests prove dry runs skip this insertion and failures roll back both audit rows and version history on the runner's connection. The original PHP object retains an assigned ID after rollback and must be discarded.
+
+The former package SQLite composite-key layout is upgraded by a native generated migration while retaining existing IDs. A second fixture with reused IDs across files rejects that conversion transactionally, leaves its version pending, and retains both original rows and the original primary key without renumbering. MySQL tests independently retain the physical composite primary key, native generation, full-pair foreign keys, explicit repeated IDs across different files, and caller rollback in both database setups.
+
+All **33 PHP documentation snippets** across the README and guides parsed on PHP **8.5.13**. The audit save/read/remove example from `SCHEMA.md` was also executed verbatim against models generated from its documented fields, with successful ID assignment, removal, `build --check`, and an empty follow-up schema diff. Fixture provenance and remaining SQLite limits are documented in `tests/Fixtures/audit/README.md` and `SCHEMA.md`.
 
 ## Delivery limits
 
-Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The compound-condition and compatibility changes were tested locally and have not been committed or pushed. The generator's supported mapping subset and SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination requires a single-column root identifier.
+Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The SQLite generated composite identifier changes remain uncommitted on `codex/sqlite-composite-generated-ids`. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.
