@@ -98,7 +98,7 @@ An exceptional scalar accessor name can be retained through standard entity opti
 </options>
 ```
 
-Use `joinUser(true)` to hydrate related users in the same query. Generated relationship joins are LEFT JOINs; they do not supply owner filters or authorization. Domain queries may compose generated joins and filters. Keep generated field expressions in bases and deliberate custom DQL comparisons in concrete query methods using `addFilter()`. Separately composed complex DQL belongs in concrete repositories. See [relationship queries](QUERIES.md#relationships-and-joins) and [custom expressions](QUERIES.md#custom-dql-expressions).
+Use `joinUser(true)` to hydrate related users in the same query. Generated relationship joins are LEFT JOINs; they do not supply owner filters or authorization. Domain queries may compose generated joins and filters. Keep generated field expressions in bases and deliberate custom DQL comparisons in concrete query methods using `addFilter()`. Compound predicates use `bindValue()` and `appendCondition()` with Doctrine expressions. Separately composed DQL belongs in concrete repositories when the operation needs its own query shape. See [relationship queries](QUERIES.md#relationships-and-joins), [custom expressions](QUERIES.md#custom-dql-expressions), and [compound conditions](QUERIES.md#compound-dql-conditions).
 
 ## Identifiers
 
@@ -158,6 +158,12 @@ Doctrine ORM cannot generate one component of a composite identifier. The genera
 Use one entity `<options>` container when combining these with accessor options. MySQL index names are retained. SQLite adds a table prefix because index names are database-wide and reports the FULLTEXT substitution.
 
 Propel `LONGVARCHAR` imports as `text` with length 65535, preserving MySQL `TEXT`. `CLOB` imports with length 4294967295, preserving MySQL `LONGTEXT`. `TIMESTAMP` imports as `commonorm_timestamp`, preserving the physical MySQL type. The SQLite timestamp converter retains microseconds. Date formatting and timezone normalization remain application concerns.
+
+For MySQL source context, a required `TIMESTAMP` with no explicit default imports with `<option name="default">CURRENT_TIMESTAMP</option>`, matching Propel's MySQL DDL. Explicit `default`/`defaultValue` takes precedence; nullable timestamps gain no inferred default. These are schema defaults. Generated entity insertion still requires deliberate timestamp assignment because ORM inserts can supply null instead of omitting the column.
+
+MySQL context is established by the configured `pdo_mysql` driver or a table's MySQL vendor settings. Vendor hints preserve that table's MySQL semantics even when importing for SQLite tests. Without either hint, the importer does not infer MySQL-only defaults or names. When a MySQL source schema has no vendor hints, import with its MySQL connection configuration before adapting the mappings for another database.
+
+The importer also retains Propel's implicit foreign-key constraint and supporting index names. A single-column foreign key needs no extra index when the column is first in an existing primary, unique, or ordinary index. Otherwise the importer adds an explicit ordinary index with Propel's derived name, including its explicit-name substitution rule. A conflicting ordinary/unique index name stops import before any mappings are written. These declarations prevent unnecessary index rename migrations when adopting an existing MySQL database.
 
 ## Deliberate generation limits
 

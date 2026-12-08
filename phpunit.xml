@@ -2,4 +2,6 @@
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/12.5/phpunit.xsd" bootstrap="vendor/autoload.php" cacheDirectory=".phpunit.cache" colors="true" failOnWarning="true" failOnRisky="true">
     <testsuites><testsuite name="commonorm"><directory>tests</directory></testsuite></testsuites>
     <source><include><directory>src</directory></include></source>
+    <!-- Tests load uniquely namespaced generated classes that PHP retains until process exit. -->
+    <php><ini name="memory_limit" value="256M"/></php>
 </phpunit>

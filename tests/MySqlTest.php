@@ -41,6 +41,10 @@ class MySqlTest extends PackageTestCase
             $this->configuration = new Configuration($this->configuration->root, $this->configuration->namespace, $parameters);
             $this->project = new Project($this->configuration->root, $this->configuration);
             $this->buildReference();
+            // EntityInterface return types can load repository/query classes during metadata loading.
+            // Install application-owned searches before that first load, as a real consumer would.
+            $template = file_get_contents(__DIR__.'/Fixtures/queries/UserQuery.php.tpl');
+            file_put_contents($this->configuration->sourceDirectory.'/query/UserQuery.php', str_replace('NAMESPACE', $this->configuration->namespace, $template));
             $this->createSchema();
         } catch (\Throwable $exception) {
             $this->dropOwnedDatabase();
@@ -141,6 +145,63 @@ class MySqlTest extends PackageTestCase
         $admin = (new $adminClass())->setEmail('admin@example.test')->setName('Admin')->setCreated(new DateTimeImmutable())->setUpdated(new DateTimeImmutable());
         $adminClass::getRepository()->save($admin);
         self::assertSame('Admin', $adminQuery::create()->filterByEmail('admin@example.test')->requireOne()->getName());
+    }
+
+    /** Custom compound predicates bind arrays/dates and retain generated filters on native MySQL.
+     * @return void
+     * @throws \Exception If generation customization, persistence, or query execution fails.
+     */
+    public function testCompoundConditionsAndTypedBindings(): void
+    {
+        $userClass = $this->generated('entities\\User');
+        foreach (['Earlier' => '2026-01-01 12:00:00', 'Later' => '2026-01-03 12:00:00'] as $name => $created) {
+            $user = (new $userClass())->setName($name)->setFirstName($name)->setLastName('Test')->setEmail(strtolower($name).'@example.test')
+                ->setIsDeleted($userClass::IS_DELETED_FALSE)->setCreated(new DateTimeImmutable($created))->setUpdated(new DateTimeImmutable($created));
+            $userClass::getRepository()->save($user);
+        }
+        $class = $this->generated('query\\UserQuery');
+        $query = $class::create()->filterByNamesCreatedBefore(['Earlier', 'Later'], new DateTimeImmutable('2026-01-02 12:00:00'))
+            ->filterByIsDeleted($userClass::IS_DELETED_FALSE);
+        self::assertSame('Earlier', $query->requireOne()->getName());
+        self::assertSame(1, $query->count());
+        $copy = clone $query;
+        $copy->filterByNamesCreatedBefore(['Later'], new DateTimeImmutable('2026-01-04 12:00:00'));
+        self::assertSame('Later', $copy->requireOne()->getName());
+        self::assertSame('Earlier', $query->requireOne()->getName());
+        $copy->filterByNamesCreatedBefore([], new DateTimeImmutable('2026-01-04 12:00:00'));
+        self::assertSame(0, $copy->count());
+        $copy->filterByNamesCreatedBefore(["Earlier') OR 1=1 --"], new DateTimeImmutable('2026-01-04 12:00:00'));
+        self::assertSame([], $copy->find());
+    }
+
+    /** Verify root pagination, filtered deletion, and fresh jobs on native MySQL rows.
+     * Inherited execution also covers the independently retained legacy DDL.
+     * @return void
+     * @throws \Exception If generation, query execution, or persistence fails.
+     */
+    public function testPaginationDeletionAndJobBoundaries(): void
+    {
+        $userClass = $this->generated('entities\\User');
+        foreach (['One', 'Two', 'Three', 'Four', 'Five'] as $name) {
+            $model = (new $userClass())->setName($name)->setFirstName($name)->setLastName('Test')->setEmail(strtolower($name).'@example.test')
+                ->setIsDeleted($userClass::IS_DELETED_FALSE)->setCreated(new DateTimeImmutable('2026-01-01'))->setUpdated(new DateTimeImmutable('2026-01-01'));
+            $userClass::getRepository()->save($model);
+        }
+        $class = $this->generated('query\\UserQuery');
+        $query = $class::create()->withPeers()->orderById();
+        self::assertCount(1, $query->paginate(1, 2)->getResults());
+        self::assertCount(2, $query->distinct()->paginate(1, 2)->getResults());
+        $query->distinct(false)->withCollectionPagination();
+        self::assertSame(5, $query->count());
+        self::assertSame('Three', $query->paginate(2, 2)->getResults()[0]->getName());
+        self::assertSame('Five', $query->paginate(99, 2, \rizwanjiwan\commonorm\Query\PaginationMode::PROPEL)->getResults()[0]->getName());
+        self::assertCount(5, $query->paginate(0, 2, \rizwanjiwan\commonorm\Query\PaginationMode::PROPEL)->getResults());
+        self::assertSame(2, $query->limit(2)->delete());
+        $previous = $this->project->getDefaultManager();
+        $fresh = $this->project->beginJob();
+        self::assertSame($previous->getConnection(), $fresh->getConnection());
+        self::assertFalse($previous->isOpen());
+        self::assertSame(3, $class::create()->count());
     }
 
     /** Release only the database allocated by this test instance.

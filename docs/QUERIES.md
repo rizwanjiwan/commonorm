@@ -180,7 +180,7 @@ $query->filterBySearch('Bob'); // Replace only the search group.
 $query->filterBySearch('');    // Clear that group; keep the deletion filter.
 ```
 
-An empty group adds no condition. Groups cannot nest. Starting a second group before closing the first throws `LogicException`. Executing or cloning a query with an unfinished group also throws. There is no public `_or()`, callback group builder, or general nested AND/OR API. For `(A AND B) OR (C AND D)`, put a deliberately composed Doctrine query in a specialized repository method.
+An empty group adds no condition. Named groups cannot be opened inside each other. Starting a second group before closing the first throws `LogicException`. Executing or cloning a query with an unfinished group also throws. For `(A AND B) OR (C AND D)`, use completed Doctrine expressions through the [compound-condition helpers](#compound-dql-conditions). There is no public `_or()` or callback group builder.
 
 ## Ordering and results
 
@@ -203,6 +203,7 @@ The default direction is `ASC`. The ID term provides a stable tie-breaker for eq
 | `exists()` | Boolean based on `findOne()`; can hydrate one entity |
 | `count()` | Integer count of matches, ignoring ordering and limits on a clone |
 | `paginate($page, $pageSize)` | A typed `Page<User>` with results and total count |
+| `delete()` | Number of matching root models removed through Doctrine, followed by one flush |
 
 `requireOne()` does not assert that exactly one row matches. Use ordering when the choice of first row matters. Query construction and filter chaining do not fetch results; execution methods can surface Doctrine/database errors.
 
@@ -218,11 +219,33 @@ $users = $page->getResults();
 $pageNumber = $page->getPage();
 $total = $page->getTotal();
 $lastPage = $page->getLastPage();
+$links = $page->getLinks(); // Up to five page numbers for navigation.
 
 $allUsers = $query->find(); // Pagination did not add a limit to this query.
 ```
 
 Page numbers start at one, and page size must be positive. Pagination counts matches and fetches the requested page as separate operations. It returns fetched results, not a deferred query. Reading the page's getters issues no SQL. `getLastPage()` returns zero for an empty result set. A page beyond the available results can be empty while retaining the matching total.
+
+`getLinks()` returns a centered window of up to five available page numbers, shifting the window near the first and last pages. Pass another positive maximum, such as `getLinks(3)`, to change its width. Empty results have no links.
+
+For an existing endpoint that relies on Propel's page boundaries, select that policy explicitly:
+
+```php
+use rizwanjiwan\commonorm\Query\PaginationMode;
+
+$lastAvailable = $query->paginate(999, 25, PaginationMode::PROPEL);
+$all = $query->paginate(0, 25, PaginationMode::PROPEL);
+```
+
+| Boundary | Default `STRICT` | Explicit `PROPEL` |
+| --- | --- | --- |
+| Page zero | Reject | Fetch all matches; page/last page are zero; no links |
+| Negative page | Reject | Fetch the first window; retain the negative page number |
+| Beyond last page | Empty page at the requested number | Clamp to the last available page |
+| No matches | Requested positive page; last page zero | Page and last page zero for a positive request |
+| Page size zero or negative | Reject | Reject |
+
+Choose the policy when translating a frontend request. The library does not silently change existing strict callers. Neither policy changes the original query's limit.
 
 Use `limit($maximum)` to limit `find()`, and `limit(null)` to clear that limit. Negative limits are rejected. `count()` ignores a prior limit, `findOne()` uses its own one-row limit, and `paginate()` uses its requested page size. These methods preserve the original query's limit. An unlimited `find()` loads all matches; it is not a streaming or batching API.
 
@@ -261,6 +284,58 @@ $posts = PostQuery::create($manager)
 
 `joinUser()` adds a LEFT JOIN. `joinUser(true)` also selects the related entity so accessing it need not cause one additional read per result. Joining alone does not filter to a particular user and does not generate an inner join. Repeated calls reuse that generated join. The generator supports the owning single-column associations described in the schema guide; it does not generate inverse collections, `useUserQuery()`, or a complete relationship traversal API.
 
+### Joins that multiply root rows
+
+A custom join can return several SQL rows for one model. A SQL limit of 25 can then hydrate fewer than 25 models. For a query that selects only root models, `distinct()` asks SQL to remove duplicate selected rows before limiting. `distinct(false)` clears that setting.
+
+When a custom query fetches a collection or otherwise needs a window of root identifiers, enable Doctrine's collection pagination:
+
+```php
+// withMatchingPosts() is an application-owned method that adds the required mapped join.
+$query = UserQuery::create($manager)->withMatchingPosts()->orderById();
+$page = $query->withCollectionPagination()->paginate(1, 25);
+$export = $query->find(); // Still unlimited; roots are hydrated once each.
+```
+
+`withCollectionPagination()` uses Doctrine ORM's `OffsetPaginator` and `Window` for limited reads, including `findOne()`, and its root count for pagination. A concrete query may set the protected `$joinsCollection` flag when adding a known multiplying join. `withCollectionPagination(false)` restores direct SQL limits. This option can require additional identifier-selection SQL. It requires a single-column root identifier; Doctrine's collection paginator does not support composite roots. For composite roots, prefer `distinct()` with a root-only selection or write a specialized repository query. Ordering by child values can be ambiguous; define and test the intended root order in the application.
+
+## Deleting query results
+
+```php
+$removed = UserQuery::create($manager)
+    ->filterByEmail('obsolete@example.test')
+    ->delete();
+```
+
+This selects matching roots using the query's filters and limit, calls Doctrine `remove()` for each, and flushes once. It returns the number of selected roots, excluding additional rows removed by mapped cascades. ORM lifecycle listeners, mapped removal cascades, and database foreign-key restrictions remain active. It loads the matching entities and is intended for bounded cleanup; design explicit batches for large datasets. Use `withCollectionPagination()` for a limited deletion whose joins multiply roots.
+
+The flush also writes other pending changes in the same manager. A failure propagates without automatic retry. Database cascades do not invoke ORM hooks on children that the ORM did not load. Port application cleanup and side effects deliberately; an old Propel hook is not transferred by importing XML.
+
+## Manager lifecycle
+
+Keep one `Project` per configured application. `getDefaultManager()` lazily creates its default and rebinds that default to static query scope on every lookup, including after `Scope::reset()`. Static `Scope::useManager()` changes only that scope. To replace the project's default as well, use:
+
+```php
+$replacement = $project->createManager($ownedConnection);
+$project->useManager($replacement);
+// Both default lookups and static generated queries now use $replacement.
+```
+
+`useManager()` requires an open manager configured for this project. It does not close the previous manager, which remains caller-owned. `EntityInterface` requires static `getRepository()`; each generated model narrows its return type to the model's concrete repository. Repositories remain cached by their owning Doctrine manager.
+
+At the start of the next independent worker job:
+
+```php
+$manager = $project->beginJob();
+// Read fresh entities and repositories here; do not reuse objects from the preceding job.
+```
+
+`beginJob()` creates through the configured concrete factory, binds the replacement, and closes the previous identity map. It discards unflushed changes and retains the exact connection and any active caller transaction. If creation fails, the previous default remains available. A first call initializes a manager normally.
+
+After handling a failed flush, `$project->recoverAfterFailure()` replaces a closed default on that same connection. An open default is reused. Recovery never retries the failed operation or repairs a caller's transaction; resolve rollback/transaction ownership in the existing error boundary before new writes. Existing entity and repository references still belong to the old manager and must be discarded.
+
+`$project->reset()` closes and releases its cached manager and clears static scope only when that manager is currently bound. It leaves the connection open. The next default lookup creates from configured connection settings; use `beginJob()` when you need to retain the same connection, especially for in-memory SQLite. `Scope::reset()` only releases the static reference and leaves the project's cached manager open. Neither operation flushes pending changes.
+
 ## Custom DQL expressions
 
 DQL is Doctrine's query language: expressions refer to mapped entity properties rather than physical table/column names. The root alias used by commonorm is `e`. A developer-owned expression can participate in existing filters and OR groups through protected `addFilter()`.
@@ -292,7 +367,94 @@ $user = UserQuery::create($manager)
 
 The expression and binding type belong to the handwritten method. Only values come from callers; never accept a request value as the expression itself. The method uses the inherited condition/binding mechanism, so later filters retain it. This example targets ordinary string email mappings; database case conversion and Unicode behavior still need application-specific validation.
 
-`addFilter()` accepts a comparable DQL expression, a value, a closed comparison enum, and a DBAL type. It is not a general raw-predicate or native-SQL API. Complex DQL can instead live in a concrete repository method using the existing entity manager's `createQueryBuilder()`, its expression builder, and parameter binding. Such a separate query owns all its predicates and does not inherit filters from a commonorm query object.
+`addFilter()` accepts a comparable DQL expression, a value, a closed comparison enum, and a DBAL type. For a completed predicate or a nested expression tree, use `bindValue()` and `appendCondition()` as described below. A separately composed DQL query can also live in a concrete repository using its existing entity manager. That separate query owns all its predicates and does not inherit filters from a commonorm query object.
+
+## Compound DQL conditions
+
+Two protected helpers let a concrete query compose Doctrine expressions while retaining the generated query's conditions and binding ownership:
+
+| Helper | Contract |
+| --- | --- |
+| `bindValue($value, $type): string` | Bind a value using a unique placeholder such as `:commonorm_0`; return that placeholder with its leading colon |
+| `appendCondition($condition): void` | Add a nonempty DQL string or Doctrine `Andx`, `Orx`, `Comparison`, or `Func` expression to the active named OR group or outer AND |
+
+The binding type can be a registered DBAL type name, a native `Doctrine\DBAL\ParameterType` enum, or a native `Doctrine\DBAL\ArrayParameterType` enum. Use the appropriate array type for homogeneous integer/string lists. Immutable dates and enum labels use their mapped DBAL conversion names. Application input validation stays at the existing input boundary; this low-level helper does not validate every possible value/type combination.
+
+For example, assume `WorkItem` has `primaryCheckpoint` and `secondaryCheckpoint` owning associations. Each `Checkpoint` maps a string `status` and a `commonorm_timestamp` field named `updated`. Generate those models from XML, then add this behavior to the concrete `WorkItemQuery`:
+
+```php
+namespace App\Database\query;
+
+use DateTimeImmutable;
+use Doctrine\DBAL\ArrayParameterType;
+use rizwanjiwan\commonorm\Types\TimestampType;
+
+/** Application searches across the work item's two mapped checkpoints. */
+class WorkItemQuery extends base\WorkItemQueryBase
+{
+    /** Stable name used to replace or clear this complete domain search. */
+    private const string CHECKPOINT_AGE_GROUP = 'checkpoint_age';
+
+    /** Match either checkpoint when its status and last-edit cutoff both match.
+     * @param list<string> $statuses Status labels validated by the application's input boundary.
+     * @param DateTimeImmutable $cutoff Exclusive edit cutoff using the mapped timestamp precision.
+     * @return static This query with its named checkpoint search replaced.
+     * @throws \LogicException If another named group is already open.
+     * @throws \InvalidArgumentException If a custom predicate is empty.
+     */
+    public function filterByCheckpointAge(array $statuses, DateTimeImmutable $cutoff): static
+    {
+        $this->joinPrimaryCheckpoint()->joinSecondaryCheckpoint();
+        $this->beginOrGroup(self::CHECKPOINT_AGE_GROUP);
+        foreach (['related_primaryCheckpoint', 'related_secondaryCheckpoint'] as $alias) {
+            $statusParameter = $this->bindValue($statuses, ArrayParameterType::STRING);
+            $dateParameter = $this->bindValue($cutoff, TimestampType::NAME);
+            $this->appendCondition($this->query->expr()->andX(
+                $this->query->expr()->in($alias.'.status', $statusParameter),
+                $this->query->expr()->lt($alias.'.updated', $dateParameter)
+            ));
+        }
+        $this->endOrGroup();
+        return $this;
+    }
+
+    /** Clear the checkpoint search while retaining ordinary filters and their bindings.
+     * @return static This query with only the named checkpoint group cleared.
+     * @throws \LogicException If another group is open.
+     */
+    public function clearCheckpointAge(): static
+    {
+        $this->beginOrGroup(self::CHECKPOINT_AGE_GROUP);
+        $this->endOrGroup();
+        return $this;
+    }
+}
+```
+
+The relationship aliases in this method are the aliases generated for those exact associations. The method owns these DQL details; callers continue to use named model methods. This example also assumes a mapped integer `tenantId` field on `WorkItem`:
+
+```php
+use App\Database\query\WorkItemQuery;
+
+$query = WorkItemQuery::create($manager)
+    ->filterByCheckpointAge(['Waiting'], new \DateTimeImmutable('2026-01-02 12:00:00'))
+    ->filterByTenantId($authorizedTenantId);
+
+$items = $query->orderById()->find();
+```
+
+The condition is `tenant matches AND ((primary status matches AND primary updated is older) OR (secondary status matches AND secondary updated is older))`. A status match on one checkpoint cannot combine with an old timestamp on the other. The generated tenant filter works before or after the compound method.
+
+The following ownership rules apply:
+
+1. Generated and custom bindings share one placeholder counter, so their names do not collide. Bind every caller value; keep DQL expressions and identifiers developer-owned.
+2. Bind values inside the named group whose predicates use them. Repeating `filterByCheckpointAge()` replaces that group's conditions and removes its previous parameters. `clearCheckpointAge()` removes those predicates and parameters while retaining ordinary AND filters. Joins remain in place.
+3. Bind parameters used by persistent JOIN clauses outside replaceable WHERE groups. Clearing a WHERE group does not remove a join that still needs its own parameters. An unused placeholder is not removed merely because its name does not occur in a supplied DQL string.
+4. A supplied expression is captured as DQL text when appended. Build it completely first. Later mutation of its `Andx`/`Orx` children does not change the query. Clones have independent parameter objects and named groups; use immutable binding objects when values must remain independent.
+5. Empty or whitespace-only predicates, including empty composites, throw `InvalidArgumentException`. Clear a named group by opening and closing it without appending a condition.
+6. Empty status lists in this `IN` example match no rows. `bindValue()` owns binding, not the generated comparison API's empty-list rules; choose semantics deliberately for other custom predicates such as `NOT IN`.
+
+Doctrine's expression builder can nest `andX()` and `orX()` trees inside one completed predicate. The `beginOrGroup()`/`endOrGroup()` methods still cannot nest named groups. Direct builder `where()`/`andWhere()`/`orWhere()` edits remain outside commonorm's condition ownership and can be overwritten by subsequent generated filters. Use `appendCondition()` to keep those predicates in normal composition. Neither helper accepts native database SQL in place of DQL.
 
 ## Native SQL in concrete repositories
 
@@ -340,9 +502,9 @@ For native writes, use DBAL's `executeStatement()` with bound values. Such write
 ## Current limits and common mistakes
 
 1. Add methods to concrete query/repository classes. Do not edit generated bases to keep application behavior; the next build replaces them.
-2. AND chaining and flat named OR groups are implemented. Nested groups and a general custom-condition builder are not. Do not assume Propel's `_or()`, `condition()`, or `combine()` methods exist.
+2. Named groups cannot nest. Completed Doctrine `andX()`/`orX()` trees can nest through protected `appendCondition()` with `bindValue()`. Do not assume Propel's `_or()`, `condition()`, or `combine()` methods exist.
 3. There is no public `whereSql()`, `getQueryBuilder()`, or native SQL fragment method on commonorm queries. The protected Doctrine builder remains available to subclasses for deliberate customization, but it is not a stable predicate-composition boundary.
-4. Do not mix direct `$this->query->where()`, `andWhere()`, or `orWhere()` calls with generated filters. Commonorm rebuilds WHERE from its owned conditions; a later generated filter or completed group can discard direct WHERE changes and leave their parameters behind. Use `addFilter()` for a supported custom DQL comparison, or a separately owned Doctrine query in a repository for more complex predicates. This can otherwise make behavior depend on call order.
+4. Do not mix direct `$this->query->where()`, `andWhere()`, or `orWhere()` calls with generated filters. Commonorm rebuilds WHERE from its owned conditions; a later generated filter or completed group can discard direct WHERE changes and leave their parameters behind. Use `addFilter()` for a single DQL comparison or `bindValue()`/`appendCondition()` for compound predicates. A separately owned repository query remains available when the operation needs its own query shape.
 5. Physical `COL_...` constants are for database identifiers; DQL uses mapped property expressions. Public enum constants are values. Keep those roles separate.
 6. A fetch join improves related-object loading but does not authorize access or supply an owner filter. A reference object does not prove an identifier exists.
 7. Pagination, count, and first-result helpers work on clones. Query assignment does not clone, and a clone still shares its manager. Reset or replace request/job scope at the application boundary.

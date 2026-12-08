@@ -32,6 +32,8 @@ The importer preserves the source `phpName` values unless overridden. It writes 
 
 Imported features include all types, defaults, nullable/required fields, explicit names, keys, relationships, indexes, and MySQL vendor settings found in the example schema. Enum label order stays unchanged. `default` and `defaultValue` are both recognized. Unknown source features fail rather than being silently omitted. Inspect any rejection before extending the importer.
 
+MySQL imports also preserve Propel's implicit `CURRENT_TIMESTAMP` defaults for required timestamps and its implicitly added foreign-key indexes and constraint names. Explicit defaults and existing leftmost index coverage take precedence. Configure the MySQL driver when importing a MySQL source with no vendor hints; see [schema import details](SCHEMA.md#indexes-and-mysql-table-options). An existing commonorm mapping is never overwritten. If upgrading an earlier import, review these specific differences in an isolated fresh import and transfer only the needed corrections to your application-owned XML before rebuilding.
+
 ## 3. Verify the existing database before baselining
 
 Configure commonorm against the development copy of the existing database. Inspect mappings and structural differences:
@@ -79,6 +81,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | --- | --- |
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
+| `UserQuery::create()->filterByEmail($email)->delete()` | Same typed query shape; selects models and removes through Doctrine, then flushes once |
 | `UserTableMap::COL_IS_DELETED_FALSE` | `User::IS_DELETED_FALSE` |
 | `Criteria::GREATER_EQUAL` | Generated project `Comparison::GREATER_EQUAL` |
 | `Criteria::DESC` | Generated project `SortDirection::DESC` |
@@ -103,7 +106,11 @@ $users = UserQuery::create($manager)
 
 Port save/delete hooks, validation, timestamp assignment, side effects, exports, workers, and cleanup order explicitly. Inspect executable templates as well as PHP controllers. Parent-template imports may not apply to separately compiled child templates. An entity reference is not an authorization check. Keep existing ownership checks and deletion constraints.
 
-Use the [query guide](QUERIES.md) when porting searches. Chained filters combine with AND; protected named OR groups support `A AND (B OR C)` and replacement of a domain search. General nested groups and Propel's `_or()`/`condition()`/`combine()` methods are not implemented. Keep search methods in concrete query classes and complex DQL/native SQL in named concrete repository methods. Direct builder WHERE changes can be lost when later generated filters rebuild the condition. Follow the guide's supported custom-expression and parameter-binding examples.
+Use the [query guide](QUERIES.md) when porting searches. Chained filters combine with AND; protected named OR groups support `A AND (B OR C)` and replacement of a domain search. Use protected `bindValue()`/`appendCondition()` with Doctrine's expression builder for compound conditions such as `(status matches AND date is older) OR (another status matches AND another date is older)`. Named groups cannot nest, and Propel's `_or()`/`condition()`/`combine()` methods are not implemented. Keep search methods in concrete query classes and native SQL or separately owned DQL in named concrete repository methods. Direct builder WHERE changes can be lost when later generated filters rebuild the condition. Follow the guide's supported custom-expression and parameter-binding examples.
+
+Port pagination policy deliberately. `paginate($page, $size)` stays strict. Use `paginate($page, $size, PaginationMode::PROPEL)` with the package's `Query\PaginationMode` to retain page zero as an unlimited result, negative pages as the first window, and past-last-page clamping. `Page::getLinks()` supplies the five-link navigation window used by existing templates. Add `distinct()` or `withCollectionPagination()` when custom joins multiply roots; verify that each page contains the expected distinct models and exports remain unlimited. See [pagination](QUERIES.md#pagination-limits-and-clones).
+
+For workers, use `Project::beginJob()` for a fresh identity map on the same connection. Install an explicit replacement through `Project::useManager()` so cached default lookups and static queries agree. Use `recoverAfterFailure()` only after handling the failed operation; it replaces a closed default without retrying writes. Old entity and repository references must be discarded. See [manager lifecycle](QUERIES.md#manager-lifecycle).
 
 Commonorm does not generate a backend switch, dual writes, ActiveRecord instance persistence, or frontend compatibility DTOs. Retained Propel classes can support independent test comparisons while callers migrate component by component.
 

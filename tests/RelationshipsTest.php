@@ -87,6 +87,8 @@ XML);
 
     /** Number of managers created through this application-owned factory. */
     public static int $created = 0;
+    /** Simulate a factory failure before replacement so the healthy job can remain available. */
+    public static bool $fail = false;
 
     /** Observe the inherited creation boundary without replacing its Doctrine configuration.
      * @param \Doctrine\DBAL\Connection|null $connection Explicit caller-owned connection.
@@ -95,6 +97,7 @@ XML);
      */
     public function create(?\Doctrine\DBAL\Connection $connection = null): \Doctrine\ORM\EntityManager
     {
+        if (self::$fail) { throw new \RuntimeException('Test factory failure.'); }
         self::$created++;
         return parent::create($connection);
     }
@@ -102,8 +105,21 @@ XML);
 
 PHP, file_get_contents($path));
         file_put_contents($path, $source);
-        $this->project->getDefaultManager();
+        $first = $this->project->getDefaultManager();
         $class = $this->generated('EntityManagerFactory');
         self::assertSame(1, $class::$created);
+        $second = $this->project->beginJob();
+        self::assertSame(2, $class::$created);
+        self::assertSame($first->getConnection(), $second->getConnection());
+        $class::$fail = true;
+        try {
+            $this->project->beginJob();
+            self::fail('A failed factory must leave the healthy default intact.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Test factory failure.', $exception->getMessage());
+            self::assertTrue($second->isOpen());
+            self::assertSame($second, $this->project->getDefaultManager());
+            self::assertSame($second, Scope::manager());
+        }
     }
 }

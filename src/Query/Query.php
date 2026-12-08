@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace rizwanjiwan\commonorm\Query;
 
 use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Query\Expr\Andx;
+use Doctrine\ORM\Query\Expr\Comparison as ExpressionComparison;
+use Doctrine\ORM\Query\Expr\Func;
 use Doctrine\ORM\Query\Expr\Orx;
 use Doctrine\ORM\Query\Parameter;
 use Doctrine\ORM\QueryBuilder;
-use Doctrine\ORM\Tools\Pagination\Paginator;
+use Doctrine\ORM\Tools\Pagination\OffsetPaginator;
+use Doctrine\ORM\Tools\Pagination\Window;
 use InvalidArgumentException;
 use LogicException;
 use rizwanjiwan\commonorm\Comparison;
@@ -22,6 +28,8 @@ abstract class Query
 {
     protected readonly EntityManagerInterface $entityManager;
     protected QueryBuilder $query;
+    /** Enable Doctrine's identifier window when joins can produce several rows per root model. */
+    protected bool $joinsCollection = false;
     private int $parameterNumber = 0;
     /** @var list<string> Ordinary AND conditions. */
     private array $conditions = [];
@@ -57,7 +65,9 @@ abstract class Query
         return new static($entityManager);
     }
 
-    /** Copy parameters and group expressions as well as the Doctrine builder.
+    /** Copy bindings and named groups as well as the Doctrine builder.
+     * Custom expression trees are captured as strings when appended, so their mutable child objects
+     * cannot be shared by this query and its clone. Immutable date binding values can remain shared.
      * @return void
      * @throws LogicException If a group is unfinished when the query is cloned.
      */
@@ -83,7 +93,25 @@ abstract class Query
     public function find(): array
     {
         $this->assertGroupComplete();
+        $limit = $this->query->getMaxResults();
+        if ($this->joinsCollection && $limit !== null && $limit > 0) {
+            return (new OffsetPaginator(true))->paginate($this->query, new Window($this->query->getFirstResult(), $limit))->getItems();
+        }
         return $this->query->getQuery()->getResult();
+    }
+
+    /** Remove matching models through Doctrine so lifecycle hooks and mapped cascades still run.
+     * Like repository save/remove, this flushes the manager's entire pending unit of work once.
+     * @return int Number of selected root models removed, respecting an explicit query limit.
+     * @throws LogicException If an OR group is unfinished.
+     * @throws \Exception If selection, removal, a lifecycle hook, or the flush fails. Writes are never retried.
+     */
+    public function delete(): int
+    {
+        $models = $this->find();
+        foreach ($models as $model) { $this->entityManager->remove($model); }
+        $this->entityManager->flush();
+        return count($models);
     }
 
     /** Fetch the first match without changing the original query's limit.
@@ -131,25 +159,52 @@ abstract class Query
             $copy->query->select(...$fields)->distinct();
             return count($copy->query->getQuery()->getScalarResult());
         }
-        return count(new Paginator($copy->query, false));
+        return (new OffsetPaginator($this->joinsCollection))->getTotalCount($copy->query);
     }
 
     /** Fetch one page from a clone so later exports remain unlimited.
-     * @param int $page One-based page number.
+     * @param int $page Requested page; Propel mode additionally accepts zero and negative pages.
      * @param int $pageSize Positive maximum result count.
+     * @param PaginationMode $mode Strict boundaries by default; opt into legacy endpoint behavior explicitly.
      * @return Page<T> Completed model page.
-     * @throws InvalidArgumentException If page or page size is not positive.
+     * @throws InvalidArgumentException If the page size is not positive, or a strict page is not positive.
      * @throws \Exception If execution fails.
      */
-    public function paginate(int $page, int $pageSize): Page
+    public function paginate(int $page, int $pageSize, PaginationMode $mode = PaginationMode::STRICT): Page
     {
-        if ($page < 1 || $pageSize < 1) {
-            throw new InvalidArgumentException('Page and page size must be positive.');
+        if (($mode === PaginationMode::STRICT && $page < 1) || $pageSize < 1) {
+            throw new InvalidArgumentException('Page size must be positive; strict pages must also be positive.');
         }
         $total = $this->count();
+        if ($mode === PaginationMode::PROPEL) {
+            $page = min($page, $page === 0 ? 0 : (int) ceil($total / $pageSize));
+        }
         $copy = clone $this;
-        $copy->query->setFirstResult(($page - 1) * $pageSize)->setMaxResults($pageSize);
-        return new Page($copy->find(), $page, $pageSize, $total);
+        $unlimited = $mode === PaginationMode::PROPEL && $page === 0;
+        $copy->query->setFirstResult((max(1, $page) - 1) * $pageSize)->setMaxResults($unlimited ? null : $pageSize);
+        return new Page($copy->find(), $page, $pageSize, $total, $mode);
+    }
+
+    /** Select distinct root rows when a custom join repeats the same model in the SQL result.
+     * @param bool $enabled Whether SQL should remove duplicate selected rows before limiting.
+     * @return static This query with its distinct selection policy updated.
+     */
+    public function distinct(bool $enabled = true): static
+    {
+        $this->query->distinct($enabled);
+        return $this;
+    }
+
+    /** Page root identifiers before hydrating joins that can multiply rows per model.
+     * Doctrine's collection paginator requires a single-column root identifier. For composite roots,
+     * use distinct() with a root-only selection or an application-specific query instead.
+     * @param bool $enabled Whether limited reads need Doctrine's collection-join pagination strategy.
+     * @return static This query; unlimited exports still execute without an identifier window.
+     */
+    public function withCollectionPagination(bool $enabled = true): static
+    {
+        $this->joinsCollection = $enabled;
+        return $this;
     }
 
     /** Set or clear a query limit.
@@ -232,7 +287,7 @@ abstract class Query
                     throw new InvalidArgumentException('Comparison lists must be homogeneous and cannot contain null.');
                 }
                 $valueType = get_debug_type($item);
-                $parameters[] = $this->bind($item, $type);
+                $parameters[] = $this->bindValue($item, $type);
             }
             $condition = $parameters === []
                 ? ($comparison === Comparison::IN ? '1 = 0' : '1 = 1')
@@ -241,8 +296,23 @@ abstract class Query
             if (is_array($value) && !in_array($type, ['json', 'simple_array'], true)) {
                 throw new InvalidArgumentException('Lists require IN or NOT_IN.');
             }
-            $condition = $field.' '.$comparison->value.' '.$this->bind($value, $type);
+            $condition = $field.' '.$comparison->value.' '.$this->bindValue($value, $type);
         }
+        $this->appendCondition($condition);
+    }
+
+    /** Append a completed developer-owned DQL predicate to the current group or outer AND.
+     * Doctrine's expression builder handles nested AND/OR composition. Capture its rendered DQL now
+     * so later mutation of the supplied tree cannot alter stored criteria or an independent clone.
+     * Bind caller values with bindValue(); expressions and identifiers must remain developer-owned.
+     * @param string|Andx|Orx|ExpressionComparison|Func $condition Complete nonempty DQL predicate.
+     * @return void
+     * @throws InvalidArgumentException If the supplied predicate is empty or contains only whitespace.
+     */
+    protected function appendCondition(string|Andx|Orx|ExpressionComparison|Func $condition): void
+    {
+        $condition = (string) $condition;
+        if (trim($condition) === '') { throw new InvalidArgumentException('A custom DQL condition cannot be empty.'); }
         if ($this->activeGroup !== null) {
             $this->groups[$this->activeGroup]->add($condition);
         } else {
@@ -251,12 +321,16 @@ abstract class Query
         $this->refreshWhere();
     }
 
-    /** Bind one scalar through Doctrine's DBAL conversion boundary.
-     * @param mixed $value Value accepted by the generated method and its DBAL type.
-     * @param string $type Registered conversion name.
-     * @return string DQL placeholder, including its leading colon.
+    /** Bind a value with a unique placeholder and retain ownership by the active named group.
+     * Generated and custom conditions share the same counter. Replacing/clearing a group removes
+     * its bindings; values bound outside a group remain attached to ordinary AND conditions.
+     * Doctrine/DBAL perform the requested conversion when the query executes. Validate application
+     * input before binding, and use immutable date values when query clones must remain independent.
+     * @param mixed $value Scalar, homogeneous list, immutable date, or another value accepted by the explicit type.
+     * @param string|ParameterType|ArrayParameterType $type Registered DBAL conversion name or native scalar/list binding enum.
+     * @return string Unique DQL placeholder, including its leading colon, for use in the appended predicate.
      */
-    private function bind(mixed $value, string $type): string
+    protected function bindValue(mixed $value, string|ParameterType|ArrayParameterType $type): string
     {
         $name = 'commonorm_'.$this->parameterNumber++;
         $this->query->setParameter($name, $value, $type);

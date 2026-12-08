@@ -56,11 +56,17 @@ Generated files are replaceable only when their marker identifies them as packag
 
 Every named filter immediately adds a parameter-bound Doctrine expression. Domain searches can group named filters with replaceable OR groups. Each query owns its builder and parameter counter. Clones own separate builders, parameters, and group expressions. Pagination/count/find-one work on clones, preserving later exports.
 
-Ordinary filters and different named groups combine with AND; conditions inside one group combine with OR. Starting the same group name replaces its predicates and bindings. An empty completed group contributes no predicate. Groups cannot nest, and execution/cloning requires all groups to be closed. This supplies `A AND (B OR C)` composition, not a general nested condition tree.
+Ordinary filters and different named groups combine with AND; conditions inside one group combine with OR. Starting the same group name replaces its predicates and bindings. An empty completed group contributes no predicate. Named groups cannot nest, and execution/cloning requires all groups to be closed. Completed Doctrine expression trees can nest through `appendCondition()`, including `(A AND B) OR (C AND D)`.
 
-Concrete query methods can add developer-owned comparable DQL expressions through the inherited `addFilter()` boundary. Direct Doctrine builder WHERE edits are not tracked there: a subsequent generated filter or completed group rebuilds WHERE and can discard those edits. Complex separately owned DQL and native SQL belong in concrete repositories using the existing manager/connection. Native SQL has explicit result mapping and managed-state considerations; there is no general raw SQL condition API on generated queries. See the [query guide](QUERIES.md) for supported patterns and limits.
+Generated filters and custom single comparisons use `addFilter()`. For compound predicates, concrete query methods use protected `bindValue()` and `appendCondition()` with Doctrine's existing expression builder. Both paths share the unique parameter counter and named-group ownership. Binding accepts registered conversion names and native DBAL scalar/list enums. Predicates are rendered to DQL at append time, avoiding shared mutable expression trees and preserving clone independence without another expression hierarchy. Empty predicates are rejected through the existing invalid-argument boundary.
+
+Direct Doctrine builder WHERE edits are not tracked there: a subsequent generated filter or completed group rebuilds WHERE and can discard those edits. Separately owned DQL and native SQL can live in concrete repositories using the existing manager/connection. Native SQL has explicit result mapping and managed-state considerations; there is no general raw SQL condition API on generated queries. See the [query guide](QUERIES.md) for supported patterns and limits.
 
 Generated repositories extend the shared repository and return concrete queries. Doctrine supplies and caches the repository instances; there is no parallel repository cache. Common save/remove operations check the mapped model before flushing. A normal flush writes the manager's pending unit of work, including other managed changes.
+
+`EntityInterface` declares static `getRepository()` with an optional manager. Generated entity bases use covariant concrete repository return types. Query `delete()` selects matched models, calls ORM removal, and flushes once, preserving lifecycle behavior and database restrictions. It returns the selected root count rather than a database cascade count.
+
+Strict pagination remains the default. `PaginationMode::PROPEL` makes legacy page-zero, negative-page, and clamping behavior explicit at the caller. Completed pages provide link windows without more queries. `distinct()` handles duplicate root-only SQL selections. `withCollectionPagination()` opts into Doctrine ORM's `OffsetPaginator`/`Window` strategy for limited reads when custom joins multiply root rows. Unlimited reads remain direct ORM queries. Composite-root counts retain their scalar-key fallback; Doctrine's collection pagination requires a single-column root identifier.
 
 `Project` reads commonpub lazily through `Configuration::fromCommonConfig()`. This is the boundary between commonpub's string settings and typed package settings. It respects previously initialized application state. Explicit `Configuration` construction and logger injection avoid global initialization for tests and embedding. There is no second runtime configuration parser or generated PHP configuration loader.
 
@@ -68,11 +74,15 @@ CLI list/help/init do not initialize an application logger or database. Init ins
 
 Runtime factory setup uses PHP 8.5 native lazy objects. `ENV=dev` or `test` selects Symfony's in-memory metadata cache. Other environments use its PHP-file cache under commonpub's temporary directory, with cache namespaces incorporating the project and mapping hashes. The generated concrete factory is honored by project bootstrap and data migrations. Explicit connections retain their existing owner.
 
+`Project` owns its default manager; `Scope` is the explicit static query binding. Default lookup rebinds the cached default every time. `Project::useManager()` changes both references and installs the project's existing migration listener once per manager. Low-level `Scope::useManager()` does not change the project's default, allowing migration-specific managers to remain separate. `beginJob()` creates through the configured factory on the retained connection before closing the old identity map. `recoverAfterFailure()` replaces only a closed default and never retries writes. `reset()` releases the cached default and only clears a static binding it owns. Connections and caller transaction resolution remain with their owner.
+
 ## Physical schema and platform extension
 
 `Migration\SchemaProvider` starts with Doctrine's own `SchemaTool` representation. It preserves exceptional physical details that cannot be expressed as ORM-generated identifiers, then applies one registered platform implementation. Ordinal enum DDL uses physical integer declarations/defaults while runtime conversion returns public labels.
 
 MySQL leaves its original physical definitions intact. SQLite qualifies index names, substitutes ordinary indexes for FULLTEXT with a notice, and requires explicit values for generated composite-key components. Mapping source files are never rewritten by these adaptations.
+
+For MySQL source context, the Propel importer writes implicit required-TIMESTAMP defaults and Propel's supporting foreign-key index names into ordinary Doctrine options/index declarations. It uses original column order and leftmost index coverage, including primary and unique keys. Explicit defaults win. This is a one-time import translation; runtime schema generation still uses the standard XML and provider.
 
 `PlatformInterface` declares `supports(AbstractPlatform)` and `prepareSchema(Schema)`. To add a future platform, implement that contract, cover its native SQL/introspection behavior, and pass it in an explicit `SchemaProvider` implementation list. The same provider can be supplied to `Console\Application::create($root, $project, $provider)`. No PostgreSQL implementation or extra platform switch has been added.
 
@@ -93,5 +103,7 @@ Doctrine calls migration hooks even during dry runs. Therefore an arbitrary ORM 
 ## Independent verification
 
 The retained Propel schema is a structural fixture, not a production dependency. Tests compare its independently parsed definitions with generated model/mapping behavior and real database introspection. They also exercise bound comparisons, enum ordinals, timestamps, repository type rejection, cloning, pagination, named search replacement, CLI bootstrap, fixtures, SQL migration round trips, PHP dry runs, and transactional failures.
+
+An independently retained Propel 2.0.1 MySQL SQL fixture creates an empty owned database before commonorm import. Tests require an empty diff against those existing tables and record a baseline without table changes. The same runtime contracts execute against both schema builders. Fixture provenance is documented beside the SQL.
 
 MySQL tests create/drop uniquely owned databases only. Package tests use independent schema fixtures and require no consuming application's runtime or database. Application-level behavior must still be validated by the consuming project's own migration tests.

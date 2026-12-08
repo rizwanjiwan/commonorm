@@ -37,6 +37,12 @@ class Scope
         return self::$manager;
     }
 
+    /** Check scope ownership even after a failed flush has closed the bound manager.
+     * @param EntityManagerInterface $manager Manager whose identity is being checked.
+     * @return bool Whether it is the currently bound manager, open or closed.
+     */
+    public static function isCurrent(EntityManagerInterface $manager): bool { return self::$manager === $manager; }
+
     /** Release scope state without closing a connection owned by application code.
      * @return void
      */

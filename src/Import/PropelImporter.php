@@ -16,6 +16,13 @@ use rizwanjiwan\commonorm\Types\TimestampType;
 /** Converts known Propel schema features into editable, XSD-valid Doctrine XML without loading Propel. */
 class PropelImporter
 {
+    /** Propel's stable foreign-key name marker, also used to derive its supporting index name. */
+    private const string FOREIGN_KEY_PREFIX = 'fk_';
+    /** Marker substituted into a foreign-key name for an implicit MySQL index. */
+    private const string FOREIGN_INDEX_PREFIX = 'fi_';
+    /** Number of MD5 characters used by Propel 2's unnamed foreign-key signature. */
+    private const int FOREIGN_KEY_HASH_LENGTH = 6;
+
     private LoggerInterface $log;
 
     /** Use the consuming application's logger for import summaries.
@@ -65,6 +72,10 @@ class PropelImporter
         $enums = 0;
         foreach ($tables as $table) {
             $this->assertAttributes($table, ['name', 'idMethod', 'phpName']);
+            $mysqlSource = ($configuration->connection['driver'] ?? '') === 'pdo_mysql';
+            foreach (Xml::children($table, 'vendor') as $vendor) {
+                if ($vendor->getAttribute('type') === 'mysql') { $mysqlSource = true; }
+            }
             if ($table->hasAttribute('idMethod') && !in_array($table->getAttribute('idMethod'), ['native', 'none'], true)) {
                 throw new InvalidArgumentException('Unsupported Propel identifier method.');
             }
@@ -113,7 +124,11 @@ class PropelImporter
                     $reference = Xml::children($foreign, 'reference')[0];
                     $join = $this->element($relation, 'join-column', ['name' => $columnName, 'referenced-column-name' => $reference->getAttribute('foreign'), 'nullable' => $nullable ? 'true' : 'false']);
                     if ($foreign->hasAttribute('onDelete')) { $join->setAttribute('on-delete', $foreign->getAttribute('onDelete')); }
-                    if ($foreign->hasAttribute('name')) { $join->setAttribute('foreign-key-name', $foreign->getAttribute('name')); }
+                    if ($mysqlSource) {
+                        $join->setAttribute('foreign-key-name', $this->foreignKeyName($table, $foreign));
+                    } elseif ($foreign->getAttribute('name') !== '') {
+                        $join->setAttribute('foreign-key-name', $foreign->getAttribute('name'));
+                    }
                     if ($foreign->hasAttribute('onUpdate')) { throw new InvalidArgumentException('Doctrine XML import does not yet support foreign-key onUpdate.'); }
                     $scalarNames ??= $this->element($entityOptions, 'option', ['name' => 'commonormScalarNames']);
                     $this->option($scalarNames, $relationName, $property);
@@ -158,6 +173,10 @@ class PropelImporter
                             $default = (string) $ordinal;
                         }
                         $this->option($options, 'default', $default);
+                    } elseif ($mysqlSource && $column->getAttribute('type') === 'TIMESTAMP' && !$nullable) {
+                        // Propel's MySQL platform supplies this default even when XML omits it.
+                        // Keep it in standard mapping options so diffs do not remove live defaults.
+                        $this->option($options, 'default', 'CURRENT_TIMESTAMP');
                     }
                     if (!$options->hasChildNodes()) { $field->removeChild($options); }
                 }
@@ -189,6 +208,7 @@ class PropelImporter
                     throw new InvalidArgumentException('Unsupported Propel table element '.$child->localName.'.');
                 }
             }
+            if ($mysqlSource) { $this->preserveMysqlIndexes($table, $entity, $primaryColumns); }
             $destination = $configuration->mappingDirectory.'/'.str_replace('\\', '.', $class).'.dcm.xml';
             if (is_file($destination)) { throw new InvalidArgumentException('Refusing to replace editable mapping '.$destination.'.'); }
             $outputs[$destination] = $document->saveXML();
@@ -213,6 +233,60 @@ class PropelImporter
         Files::write($configuration->root.'/propel-import-report.md', $report);
         $this->log->info('Imported '.count($tables).' Propel tables and '.$columns.' columns.');
         return new ImportResult(count($tables), $columns, $enums);
+    }
+
+    /** Preserve MySQL foreign-key indexes that Propel adds when no existing leftmost prefix covers them.
+     * Only single-column foreign keys are supported by this importer. A primary/unique/ordinary
+     * index beginning with that column already supplies coverage and must not be duplicated.
+     * @param DOMElement $table Original table definition.
+     * @param DOMElement $entity Standard Doctrine entity receiving explicit index declarations.
+     * @param list<string> $primaryColumns Primary-key columns in original order.
+     * @return void
+     * @throws InvalidArgumentException If an implicit index name conflicts with an explicit definition.
+     */
+    private function preserveMysqlIndexes(DOMElement $table, DOMElement $entity, array $primaryColumns): void
+    {
+        $covered = [];
+        $indexNames = [];
+        if ($primaryColumns !== []) { $covered[$primaryColumns[0]] = true; }
+        foreach (Xml::children($table) as $child) {
+            if ($child->localName === 'index' || $child->localName === 'unique') {
+                $indexNames[$child->getAttribute('name')] = true;
+                $columns = Xml::children($child, $child->localName === 'unique' ? 'unique-column' : 'index-column');
+                if ($columns !== []) { $covered[$columns[0]->getAttribute('name')] = true; }
+            }
+        }
+        $containers = Xml::children($entity, 'indexes');
+        $container = $containers[0] ?? null;
+        foreach (Xml::children($table, 'foreign-key') as $foreign) {
+            $column = Xml::children($foreign, 'reference')[0]->getAttribute('local');
+            if (!isset($covered[$column])) {
+                $foreignName = $this->foreignKeyName($table, $foreign);
+                // Propel substitutes at the last marker; an explicitly supplied name with no
+                // marker uses position zero. Retain that legacy naming rule without loading Propel.
+                $position = (int) strrpos($foreignName, self::FOREIGN_KEY_PREFIX);
+                $name = substr_replace($foreignName, self::FOREIGN_INDEX_PREFIX, $position, strlen(self::FOREIGN_KEY_PREFIX));
+                // Unique and ordinary indexes share one physical MySQL name space.
+                if (isset($indexNames[$name])) { throw new InvalidArgumentException('Conflicting implicit foreign-key index '.$name.'.'); }
+                $container ??= $this->element($entity, 'indexes');
+                $this->element($container, 'index', ['name' => $name, 'columns' => $column]);
+                $indexNames[$name] = true;
+                $covered[$column] = true;
+            }
+        }
+    }
+
+    /** Resolve the explicit or stable Propel 2 MySQL constraint name from its original columns.
+     * @param DOMElement $table Original owning table.
+     * @param DOMElement $foreign Validated single-column foreign-key definition.
+     * @return string Existing explicit name or Propel-compatible generated name.
+     */
+    private function foreignKeyName(DOMElement $table, DOMElement $foreign): string
+    {
+        if ($foreign->getAttribute('name') !== '') { return $foreign->getAttribute('name'); }
+        $reference = Xml::children($foreign, 'reference')[0];
+        $signature = '.'.$foreign->getAttribute('foreignTable').':'.$reference->getAttribute('local').':'.$reference->getAttribute('foreign');
+        return $table->getAttribute('name').'_'.self::FOREIGN_KEY_PREFIX.substr(md5(strtolower($signature)), 0, self::FOREIGN_KEY_HASH_LENGTH);
     }
 
     /** Map a known Propel type without depending on its generator or runtime.
