@@ -1,0 +1,7 @@
+.git
+.phpunit.cache
+var
+config
+logs
+tmp
+.env

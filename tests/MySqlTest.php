@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
+use PHPUnit\Framework\Attributes\Group;
+use rizwanjiwan\commonorm\Configuration;
+use rizwanjiwan\commonorm\Mapping\Xml;
+use rizwanjiwan\commonorm\Migration\SchemaProvider;
+use rizwanjiwan\commonorm\Runtime\Project;
+
+/** Opt-in tests create/drop only a uniquely named owned MySQL database; no application data is selected. */
+#[Group('mysql')]
+class MySqlTest extends PackageTestCase
+{
+    private ?Connection $admin = null;
+    private ?string $databaseName = null;
+    private bool $ownsDatabase = false;
+
+    /** Allocate an isolated database using explicit test credentials and build the complete schema.
+     * @return void
+     * @throws \Exception If connection, creation, import, or generation fails.
+     */
+    protected function setUp(): void
+    {
+        if (getenv('COMMONORM_MYSQL_TESTS') !== '1') { self::markTestSkipped('Set COMMONORM_MYSQL_TESTS=1 and explicit test connection settings to run isolated MySQL tests.'); }
+        parent::setUp();
+        $parameters = ['driver' => 'pdo_mysql', 'host' => getenv('COMMONORM_MYSQL_HOST') ?: '127.0.0.1',
+            'port' => (int) (getenv('COMMONORM_MYSQL_PORT') ?: 3306), 'user' => getenv('COMMONORM_MYSQL_USER') ?: 'commonorm',
+            'password' => getenv('COMMONORM_MYSQL_PASSWORD') ?: '', 'charset' => 'utf8mb4'];
+        $this->admin = DriverManager::getConnection($parameters);
+        $this->databaseName = 'commonorm_test_'.getmypid().'_'.bin2hex(random_bytes(5));
+        try {
+            $this->admin->executeStatement('CREATE DATABASE '.$this->admin->quoteIdentifier($this->databaseName).' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+            $this->ownsDatabase = true;
+            $parameters['dbname'] = $this->databaseName;
+            $this->configuration = new Configuration($this->configuration->root, $this->configuration->namespace, $parameters);
+            $this->project = new Project($this->configuration->root, $this->configuration);
+            $this->buildReference();
+            $this->createSchema();
+        } catch (\Throwable $exception) {
+            $this->dropOwnedDatabase();
+            throw $exception;
+        }
+    }
+
+    /** Drop only the database whose creation this test recorded as successful.
+     * @return void
+     * @throws \Exception If owned-resource cleanup fails.
+     */
+    protected function tearDown(): void
+    {
+        try { $this->dropOwnedDatabase(); }
+        finally { parent::tearDown(); }
+    }
+
+    /** Compare every original column/key/index definition against actual MySQL introspection.
+     * @return void
+     * @throws \Exception If schema inspection fails.
+     */
+    public function testCompletePhysicalSchemaMatchesOriginalDefinitions(): void
+    {
+        $connection = $this->project->getDefaultManager()->getConnection();
+        $schema = $connection->createSchemaManager()->introspectSchema();
+        self::assertCount(60, $schema->getTables());
+        $source = Xml::load(__DIR__.'/Fixtures/propel/reference.schema.xml', false);
+        foreach (Xml::children($source->documentElement, 'table') as $definition) {
+            $table = $schema->getTable($definition->getAttribute('name'));
+            self::assertCount(count(Xml::children($definition, 'column')), $table->getColumns());
+            foreach (Xml::children($definition, 'column') as $columnDefinition) {
+                $column = $table->getColumn($columnDefinition->getAttribute('name'));
+                self::assertSame($columnDefinition->getAttribute('required') === 'true' || $columnDefinition->getAttribute('primaryKey') === 'true', $column->getNotnull(), $table->getName().'.'.$column->getName());
+                self::assertSame(str_contains(strtolower($columnDefinition->getAttribute('sqlType')), 'unsigned'), $column->getUnsigned(), $column->getName());
+                self::assertSame($columnDefinition->getAttribute('autoIncrement') === 'true', $column->getAutoincrement(), $column->getName());
+                if ($columnDefinition->hasAttribute('size')) { self::assertSame((int) $columnDefinition->getAttribute('size'), $column->getLength()); }
+                if ($columnDefinition->getAttribute('type') === 'TIMESTAMP') {
+                    $sqlType = $connection->fetchOne('SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$this->databaseName, $table->getName(), $column->getName()]);
+                    self::assertSame('timestamp', $sqlType);
+                }
+                if ($columnDefinition->getAttribute('type') === 'ENUM') {
+                    $sqlType = $connection->fetchOne('SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$this->databaseName, $table->getName(), $column->getName()]);
+                    self::assertSame('tinyint', $sqlType);
+                }
+            }
+            foreach (Xml::children($definition, 'index') as $indexDefinition) {
+                $index = $table->getIndex($indexDefinition->getAttribute('name'));
+                $columns = [];
+                foreach (Xml::children($indexDefinition, 'index-column') as $column) { $columns[] = $column->getAttribute('name'); }
+                self::assertSame($columns, $index->getColumns());
+            }
+            self::assertCount(count(Xml::children($definition, 'foreign-key')), $table->getForeignKeys());
+        }
+        self::assertTrue($schema->getTable('activity_stream')->getIndex('action')->hasFlag('fulltext'));
+        self::assertSame(['id', 'file_id'], $schema->getTable('delete_log')->getPrimaryKey()->getColumns());
+        self::assertSame([], (new SchemaProvider($this->project))->getUpdateSql(), 'A fresh MySQL schema must not generate an immediate migration.');
+    }
+
+    /** Preserve the generated component of a composite key without changing the legacy table.
+     * @return void
+     * @throws \Exception If insert, hydration, update, or removal fails.
+     */
+    public function testCompositeGeneratedIdentifierRoundTrip(): void
+    {
+        $class = $this->generated('entities\\DeleteLog');
+        $query = $this->generated('query\\DeleteLogQuery');
+        $repository = $class::getRepository();
+        $model = (new $class())->setFileId(999)->setQueuedBy('test')->setDetails('original')
+            ->setReason($class::REASON_STAFFTRIGGER)->setCreated(new DateTimeImmutable('2026-01-01 10:00:00'));
+        $repository->save($model);
+        self::assertGreaterThan(0, $model->getId());
+        $this->project->getDefaultManager()->clear();
+        $loaded = $query::create()->filterById($model->getId())->filterByFileId(999)->requireOne();
+        self::assertSame('StaffTrigger', $loaded->getReason());
+        $loaded->setDetails('updated');
+        $repository->save($loaded);
+        self::assertSame(1, $query::create()->count());
+        self::assertSame('updated', $this->project->getDefaultManager()->getConnection()->fetchOne('SELECT details FROM delete_log'));
+        $repository->remove($loaded);
+        self::assertSame(0, $query::create()->count());
+    }
+
+    /** Store enum labels as original ordinals while native typed queries remain usable.
+     * @return void
+     * @throws \Exception If persistence or query execution fails.
+     */
+    public function testEnumAndStringPrimaryKeyPersistence(): void
+    {
+        $userClass = $this->generated('entities\\User');
+        $query = $this->generated('query\\UserQuery');
+        $user = (new $userClass())->setName('MySQL')->setFirstName('MySQL')->setLastName('Test')->setEmail('mysql@example.test')
+            ->setIsDeleted($userClass::IS_DELETED_TRUE)->setCreated(new DateTimeImmutable())->setUpdated(new DateTimeImmutable());
+        $userClass::getRepository()->save($user);
+        self::assertSame(1, (int) $this->project->getDefaultManager()->getConnection()->fetchOne('SELECT is_deleted FROM users'));
+        self::assertSame(1, $query::create()->filterByIsDeleted($userClass::IS_DELETED_TRUE)->count());
+        $adminClass = $this->generated('entities\\Admin');
+        $adminQuery = $this->generated('query\\AdminQuery');
+        $admin = (new $adminClass())->setEmail('admin@example.test')->setName('Admin')->setCreated(new DateTimeImmutable())->setUpdated(new DateTimeImmutable());
+        $adminClass::getRepository()->save($admin);
+        self::assertSame('Admin', $adminQuery::create()->filterByEmail('admin@example.test')->requireOne()->getName());
+    }
+
+    /** Release only the database allocated by this test instance.
+     * @return void
+     * @throws \Doctrine\DBAL\Exception If the owned database cannot be removed.
+     */
+    private function dropOwnedDatabase(): void
+    {
+        if ($this->ownsDatabase && $this->admin !== null && $this->databaseName !== null) {
+            $this->admin->executeStatement('DROP DATABASE '.$this->admin->quoteIdentifier($this->databaseName));
+            $this->ownsDatabase = false;
+        }
+        $this->admin?->close();
+    }
+}

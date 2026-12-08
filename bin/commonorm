@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/** Composer binary entry point; delegate parsing, help, and execution to Symfony Console. */
+$autoloadPath = $GLOBALS['_composer_autoload_path'] ?? dirname(__DIR__).'/vendor/autoload.php';
+require $autoloadPath;
+
+exit(rizwanjiwan\commonorm\Console\Application::create(getcwd())->run());

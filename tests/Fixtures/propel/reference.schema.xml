@@ -1,0 +1,1650 @@
+<?xml version="1.0" encoding="utf-8"?>
+<database name="default" defaultIdMethod="native" namespace="Example\Legacy\Model" defaultPhpNamingMethod="underscore">
+  <!-- Admins are independent of client files. Updated records the last successful sign-in. -->
+  <table name="admins" idMethod="none" phpName="Admin">
+    <column name="email" phpName="Email" type="VARCHAR" size="511" primaryKey="true" required="true"/>
+    <column name="name" phpName="Name" type="VARCHAR" size="511" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <!-- Support queries by first sign-in and most recent successful sign-in. -->
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="users" idMethod="native" phpName="User">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="physical_folder_id" phpName="PhysicalFolderId" type="INTEGER" sqlType="int unsigned"/>
+    <column name="name" phpName="Name" type="VARCHAR" size="511" required="true"/>
+    <column name="first_name" phpName="FirstName" type="VARCHAR" size="511" required="true"/>
+    <column name="last_name" phpName="LastName" type="VARCHAR" size="511" required="true"/>
+    <column name="email" phpName="Email" type="VARCHAR" size="511"  required="true"/>
+    <column name="phone" phpName="Phone" type="VARCHAR" size="32"/>
+    <column name="password_hash" phpName="PasswordHash" type="VARCHAR" size="64"/>
+    <column name="birthday" phpName="Birthday" type="DATE"/>
+    <!-- Client classification selected when creating or editing a client. -->
+    <column name="is_new_client" phpName="IsNewClient" type="ENUM" valueSet="False, True, TrueWaiver, Hybrid"/>
+    <column name="is_deleted" phpName="IsDeleted" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="two_factor_enabled" phpName="TwoFactorEnabled" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="delete_when_no_files" phpName="DeleteWhenNoFiles" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="physical_folders" phpName="PhysicalFolder" refPhpName="User">
+      <reference local="physical_folder_id" foreign="id"/>
+    </foreign-key>
+    <index name="email">
+      <index-column name="email"/>
+    </index>
+    <index name="name">
+      <index-column name="name"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <index name="is_deleted">
+      <index-column name="is_deleted"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="filing_cabinets" idMethod="native"  phpName="FilingCabinet">
+    <column name="name" phpName="Name" type="VARCHAR" size="127" required="true" primaryKey="true"/>
+    <column name="capacity" phpName="Capacity" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="priority" phpName="Priority" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <!-- Match the text key referenced by physical_folders regardless of the database defaults. -->
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="physical_folders" idMethod="native"  phpName="PhysicalFolder">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="filing_cabinet_name" phpName="FilingCabinetName" type="VARCHAR" size="127" required="true"/>
+    <column name="name" phpName="Name" type="VARCHAR" size="511"/>
+    <column name="birthday" phpName="Birthday" type="DATE"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="filing_cabinets" phpName="FilingCabinet" refPhpName="PhysicalFolder">
+      <reference local="filing_cabinet_name" foreign="name"/>
+    </foreign-key>
+    <index name="name">
+      <index-column name="name"/>
+    </index>
+    <index name="birthday">
+      <index-column name="birthday"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="two_factor_codes" idMethod="native" phpName="TwoFactorCodes">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="code" phpName="Code" type="VARCHAR" size="7" required="true"/>
+    <column name="cookie" phpName="Cookie" type="VARCHAR" size="127" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="last_sent" phpName="LastSent" type="TIMESTAMP"/>
+    <foreign-key foreignTable="users" phpName="User" refPhpName="TwoFactorCodes">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <index name="cookie">
+      <index-column name="cookie"/>
+    </index>
+    <index name="code">
+      <index-column name="code"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="last_sent">
+      <index-column name="last_sent"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="user_militaries" idMethod="native" phpName="UserMilitary">
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="unit" phpName="Unit" type="VARCHAR" size="31"/>
+    <column name="sub_unit" phpName="SubUnit" type="VARCHAR" size="31"/>
+    <column name="address" phpName="Address" type="VARCHAR" size="511"/>
+    <column name="city" phpName="City" type="VARCHAR" size="127"/>
+    <column name="province" phpName="Province" type="VARCHAR" size="127" />
+    <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="32"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="users" phpName="User" refPhpName="UserMilitary">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="court_infos" idMethod="native" phpName="CourtInfo">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="court_ref_num" phpName="CourtRefNumber" type="VARCHAR" size="255"/>
+    <column name="date_ordered" phpName="DateOrdered" type="TIMESTAMP"/>
+    <column name="court_location" phpName="CourtLocation" type="VARCHAR" size="255"/>
+    <column name="copies_required" phpName="CopiesRequired" type="VARCHAR" size="255"/>
+    <column name="document_attached" phpName="DocumentAttached" type="VARCHAR" size="255"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="users" phpName="User" refPhpName="CourtInfo">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="police_services" idMethod="native" phpName="PoliceService">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="name" phpName="Name" type="VARCHAR" size="255"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="users" phpName="User" refPhpName="PoliceService">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="other_convictions" idMethod="native" phpName="OtherConviction">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="offence" phpName="Offence" type="VARCHAR" size="127"/>
+    <column name="arresting_police" phpName="ArrestingPolice" type="VARCHAR" size="127"/>
+    <column name="sentence" phpName="Sentence" type="VARCHAR" size="127"/>
+    <column name="court" phpName="Court" type="VARCHAR" size="255"/>
+    <column name="sentencing_date" phpName="SentencingDate" type="VARCHAR" size="15" />
+    <foreign-key foreignTable="users" phpName="User" refPhpName="OtherConviction">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="skip_delay_users" idMethod="native" phpName="SkipDelayUsers">
+    <column name="email" phpName="Email" type="VARCHAR" size="511" primaryKey="true"  required="true"/>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="delayed_notifications" idMethod="native" phpName="DelayedNotification">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="triggered_by" phpName="TriggeredBy" type="VARCHAR" size="511" required="true"/>
+    <column name="to_email" phpName="ToEmail" type="VARCHAR" size="511"  required="true"/>
+    <column name="to_name" phpName="ToName" type="VARCHAR" size="511"  required="true"/>
+    <column name="subject" phpName="Subject" type="VARCHAR" size="127" required="true" default="Notification"/>
+    <column name="body" phpName="Body" type="LONGVARCHAR" required="true"/>
+    <column name="preview" phpName="Preview" type="LONGVARCHAR" required="true"/>
+    <column name="actioned_by" phpName="ActionedBy" type="VARCHAR" size="511" />
+    <column name="action" phpName="Action" type="ENUM" valueSet="CANCELLED,RELEASED"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DelayedNotification">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <index name="action">
+      <index-column name="action"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="rate_limits" idMethod="native" phpName="RateLimit">
+    <column name="id" phpName="Id" type="VARCHAR" size="127" primaryKey="true" required="true"/>
+    <column name="expires_at" phpName="ExpiresAt" type="DOUBLE" required="true"/>
+    <column name="serialized" phpName="Serialized" type="LONGVARCHAR"  required="true"/>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="files" idMethod="native" phpName="File">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="file_type" phpName="FileType" type="VARCHAR" size="63" required="true"/>
+    <column name="state" phpName="State" type="ENUM" valueSet="UserAction, CompanyAction, WaitingOnGov,Closed,WaitingOnOther"
+            default="UserAction"
+            required="true"/>
+    <column name="location_month" phpName="LocationMonth" type="INTEGER" sqlType="int unsigned"/>
+    <column name="location_year" phpName="LocationYear" type="INTEGER" sqlType="int unsigned"/>
+    <column name="stages_awaiting_approval" phpName="StagesAwaitingApproval" type="VARCHAR" size="63"/>
+
+
+      <column name="balance_outstanding" phpName="BalanceOutstanding" type="ENUM" valueSet="False, True" default="False"/>
+      <column name="balance_month" phpName="BalanceMonth" type="INTEGER" sqlType="int unsigned"/>
+      <column name="balance_year" phpName="BalanceYear" type="INTEGER" sqlType="int unsigned"/>
+
+    <column name="receipt_number" phpName="ReceiptNumber" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="receipt_date" phpName="ReceiptDate" type="TIMESTAMP"/>
+    <column name="package" phpName="Package" type="ENUM" valueSet="Package1, Package2, Package3, Package4" required="true"/>
+    <column name="certification" phpName="Certification" type="ENUM" valueSet="False, True" default="False"  required="true"/>
+    <column name="cost_cents" phpName="CostCents" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="payment_today_cents" phpName="PaymentTodayCents" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="previous_payments_cents" phpName="PreviousPaymentsCents" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="payment_plan" phpName="PaymentPlan" type="VARCHAR" size="63"/>
+    <column name="payment_plan2" phpName="PaymentPlan2" type="VARCHAR" size="63" />
+    <column name="payment_plan3" phpName="PaymentPlan3" type="VARCHAR" size="63"/>
+    <column name="payment_plan4" phpName="PaymentPlan4" type="VARCHAR" size="63"/>
+    <column name="payment_plan5" phpName="PaymentPlan5" type="VARCHAR" size="63"/>
+    <column name="balance_cents" phpName="BalanceCents" type="INTEGER" sqlType="int unsigned" required="true"/>
+
+    <!--the w are just for if there is a waiver and pardon, in which case the w is used for waiver-->
+    <column name="cost_w_cents" phpName="CostWCents" type="INTEGER" sqlType="int unsigned"/>
+    <column name="cost_note" phpName="CostNote" type="VARCHAR" size="127"/>
+    <column name="payment_today_w_cents" phpName="PaymentTodayWCents" type="INTEGER" sqlType="int unsigned"/>
+    <column name="previous_payments_w_cents" phpName="PreviousPaymentsWCents" type="INTEGER" sqlType="int unsigned" />
+    <column name="payment_plan_w" phpName="PaymentPlanW" type="VARCHAR" size="63"/>
+    <column name="payment_plan_w2" phpName="PaymentPlanW2" type="VARCHAR" size="63" />
+    <column name="payment_plan_w3" phpName="PaymentPlanW3" type="VARCHAR" size="63"/>
+    <column name="payment_plan_w4" phpName="PaymentPlanW4" type="VARCHAR" size="63"/>
+    <column name="payment_plan_w5" phpName="PaymentPlanW5" type="VARCHAR" size="63"/>
+    <column name="balance_w_cents" phpName="BalanceWCents" type="INTEGER" sqlType="int unsigned"/>
+
+    <column name="payment_taken_by" phpName="PaymentTakenBy" type="VARCHAR" size="7"/>
+    <column name="payment_method" phpName="PaymentMethod" type="ENUM" valueSet="CreditCard, Debit, Cash, Cheque" default="CreditCard" required="true"/>
+    <column name="move_file" phpName="MoveFile" type="TIMESTAMP"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="last_worked_on" phpName="LastWorkedOn" type="TIMESTAMP"/>
+    <column name="worked_on_by" phpName="LastWorkedOnBy" type="VARCHAR" size="127"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="updated_pc" phpName="UpdatedPC" type="TIMESTAMP"/>
+    <column name="updated_client" phpName="UpdatedClient" type="TIMESTAMP"/>
+<column name="last_state_change" phpName="LastStageChange" type="TIMESTAMP" required="true"/><!--error in phpName, left for now todo:fix-->
+    <foreign-key foreignTable="users" phpName="User" refPhpName="File">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <index name="ast_worked_on">
+      <index-column name="last_worked_on"/>
+    </index>
+    <index name="worked_on_by">
+      <index-column name="worked_on_by"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <index name="updated_pc">
+      <index-column name="updated_pc"/>
+    </index>
+    <index name="updated_client">
+      <index-column name="updated_client"/>
+    </index>
+    <index name="last_state_change">
+      <index-column name="last_state_change"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+  <table name="inactive_emails" idMethod="native" phpName="InactiveEmail">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="message_type" phpName="MessageType" type="VARCHAR" size="15"/>
+    <column name="sent" phpName="Sent" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="InactiveEmail">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="sent">
+      <index-column name="sent"/>
+    </index>
+    <index name="message_type">
+      <index-column name="message_type"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="legal_names" idMethod="native" phpName="LegalName">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="legal_first_name" phpName="LegalFirstName" type="VARCHAR" size="511"/>
+    <column name="legal_middle_name" phpName="LegalMiddleName" type="VARCHAR" size="511"/>
+    <column name="legal_last_name" phpName="LegalLastName" type="VARCHAR" size="511"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="LegalName">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <!-- Definitions describe editable stage dates or automatic dashboard reports. Keys remain stable when labels change. -->
+  <table name="stage_followups" idMethod="native" phpName="StageFollowup">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <!-- Automatic reports can span stages and do not require a stage assignment. -->
+    <column name="stage_internal_id" phpName="StageInternalId" type="VARCHAR" size="15"/>
+    <!-- Store a JSON array of the exact file type values used by files.file_type. -->
+    <column name="file_types" phpName="FileTypes" type="VARCHAR" size="254" required="true"/>
+    <column name="followup_key" phpName="FollowupKey" type="VARCHAR" size="63" required="true"/>
+    <column name="followup_label" phpName="FollowupLabel" type="VARCHAR" size="127" required="true"/>
+    <!-- Existing definitions remain manual. Only automatic definitions resolve a helper class. -->
+    <column name="followup_type" phpName="FollowupType" type="ENUM" valueSet="manual,automatic" defaultValue="manual" required="true"/>
+    <column name="helper_class" phpName="HelperClass" type="VARCHAR" size="254"/>
+    <!-- Controls the order of fields within the stage. -->
+    <column name="sort_order" phpName="SortOrder" type="SMALLINT" required="true"/>
+    <index name="stage_internal_id">
+      <index-column name="stage_internal_id"/>
+    </index>
+    <unique name="stage_followups_key_unique">
+      <unique-column name="followup_key"/>
+    </unique>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+  <!-- A row stores one calendar date for one file and field. A blank field has no row. -->
+  <table name="followup_dates" idMethod="native" phpName="FollowupDate">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="stage_followup_id" phpName="StageFollowupId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="date_value" phpName="DateValue" type="DATE" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="FollowupDate">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <foreign-key foreignTable="stage_followups" phpName="StageFollowup" refPhpName="FollowupDate">
+      <reference local="stage_followup_id" foreign="id"/>
+    </foreign-key>
+    <!-- Supports looking up dates for a selected follow-up field. -->
+    <index name="followup_dates_followup_date">
+      <index-column name="stage_followup_id"/>
+      <index-column name="date_value"/>
+    </index>
+    <unique name="followup_dates_file_followup_unique">
+      <unique-column name="file_id"/>
+      <unique-column name="stage_followup_id"/>
+    </unique>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+  <table name="stage_0_fingerprints" idMethod="native" phpName="Stage0Fingerprint">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="location_name" phpName="LocationName" type="VARCHAR" size="511"/>
+    <column name="date_taken" phpName="DateTaken" type="TIMESTAMP"/>
+    <column name="dnc_number" phpName="DncNumber" type="VARCHAR" size="255"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage0Fingerprint">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="checked_work_orders" idMethod="native" phpName="CheckedWorkOrder">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="work_order" phpName="WorkOrder" type="VARCHAR" size="63"/>
+    <column name="auto_checked" phpName="AutoChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="manual_checked" phpName="ManualChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="CheckedWorkOrder">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="work_order">
+      <index-column name="work_order"/>
+    </index>
+    <unique name="checked_work_orders_file_order_unique">
+      <unique-column name="file_id"/>
+      <unique-column name="work_order"/>
+    </unique>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_infos" idMethod="native" phpName="Stage1Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="jump_user_to_part" phpName="JumpUserToPart" type="VARCHAR" size="31"/>
+    <column name="last_name" phpName="LastName" type="VARCHAR" size="511"/>
+    <column name="first_name" phpName="FirstName" type="VARCHAR" size="511"/>
+    <column name="middle_name" phpName="MiddleName" type="VARCHAR" size="511"/>
+    <column name="gender" phpName="Gender" type="ENUM" valueSet="Female, Male, Other"/>
+    <column name="email" phpName="Email" type="VARCHAR" size="511"/>
+    <column name="home_phone" phpName="HomePhone" type="VARCHAR" size="32"/>
+    <column name="home_phone_discreet" phpName="HomePhoneDiscreet" type="ENUM" valueSet="No, Yes"/>
+    <column name="cell_phone" phpName="CellPhone" type="VARCHAR" size="32"/>
+    <column name="cell_phone_discreet" phpName="CellPhoneDiscreet" type="ENUM" valueSet="No, Yes"/>
+    <column name="birthday" phpName="Birthday" type="VARCHAR" size="16"/>
+    <column name="refused_entry_to_us" phpName="RefusedEntryToUs" type="ENUM" valueSet="No, Yes"/>
+    <column name="refused_entry_to_us_date" phpName="RefusedEntryToUsDate" type="VARCHAR" size="32"/>
+    <column name="received_previous_waiver" phpName="ReceivedPreviousWaiver" type="ENUM" valueSet="No, Yes"/>
+    <column name="drivers_lic_num" phpName="DriversLicenceNumber" type="VARCHAR" size="63"/>
+    <column name="drivers_lic_province" phpName="DriversLicenceProvince" type="VARCHAR" size="63"/>
+    <column name="drivers_lic_never_had" phpName="DriversLicenceNeverHad" type="ENUM" valueSet="False, True"/>
+    <column name="drivers_lic_currently_suspended" phpName="DriversLicenceCurrentlySuspended" type="ENUM" valueSet="False, True"/>
+    <column name="drivers_lic_never_renewed" phpName="DriversLicenceNeverRenewed" type="ENUM" valueSet="False, True"/>
+    <column name="drivers_lic_suspended_reason" phpName="DriversLicenceSuspendedReason" type="VARCHAR" size="511"/>
+    <column name="birth_city" phpName="BirthCity" type="VARCHAR" size="511"/>
+    <column name="birth_province" phpName="BirthProvince" type="VARCHAR" size="511"/>
+    <column name="birth_country" phpName="BirthCountry" type="VARCHAR" size="511"/>
+    <column name="citizenship" phpName="Citizenship" type="ENUM" valueSet="Card,Certificate,Passport"/>
+    <column name="employment" phpName="Employment" type="ENUM" valueSet="Employed, Unemployed"/>
+    <column name="company_name" phpName="CompanyName" type="VARCHAR" size="511"/>
+    <column name="occupation" phpName="Occupation" type="VARCHAR" size="511"/> <!--This is here but not filled in stage 1. It's here for historical purposes even though it should probably move to stage 4a at some point-->
+    <column name="military" phpName="Military" type="ENUM" valueSet="Never, Current,Reserve,Former,NotProvided"/>
+    <column name="military_branch" phpName="MilitaryBranch" type="ENUM" valueSet="Airforce,Army,Navy,Reserve"/>
+    <column name="military_start" phpName="MilitaryStart" type="VARCHAR" size="32"/>
+    <column name="military_end" phpName="MilitaryEnd" type="VARCHAR" size="32"/>
+    <column name="military_id" phpName="MilitaryID" type="VARCHAR" size="32"/>
+    <column name="prohibition" phpName="Prohibition" type="ENUM" valueSet="No, Yes"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_other_names" idMethod="native" phpName="Stage1OtherName">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="last_name" phpName="LastName" type="VARCHAR" size="511"/>
+    <column name="first_name" phpName="FirstName" type="VARCHAR" size="511"/>
+    <column name="source" phpName="Source" type="ENUM" valueSet="UserProvided, PardonsProvided" default="UserProvided"/>
+    <foreign-key foreignTable="stage_1_infos" phpName="Stage1Info" refPhpName="Stage1OtherName">
+      <reference local="file_id" foreign="file_id"/>
+    </foreign-key>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_address" idMethod="native" phpName="Stage1Address">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="street" phpName="Street" type="VARCHAR" size="511"/>
+    <column name="apt" phpName="Apt" type="VARCHAR" size="15"/>
+    <column name="city" phpName="City" type="VARCHAR" size="511"/>
+    <column name="province" phpName="Province" type="VARCHAR" size="511"/>
+    <column name="country" phpName="Country" type="VARCHAR" size="511"/>
+    <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="63"/>
+    <column name="start_month" phpName="StartMonth" type="VARCHAR" size="3"/>
+    <column name="start_year" phpName="StartYear" type="VARCHAR" size="5"/>
+    <column name="end_month" phpName="EndMonth" type="VARCHAR" size="3"/>
+    <column name="end_year" phpName="EndYear" type="VARCHAR" size="5"/>
+    <column name="is_current" phpName="IsCurrent" type="ENUM" valueSet="False, True"/>
+    <column name="is_mailing" phpName="IsMailing" type="ENUM" valueSet="False, True"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Address">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_address_note" idMethod="native" phpName="Stage1AddressNote">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1AddressNote">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_waiver_application" idMethod="native" phpName="Stage1WaiverApplication">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+
+    <column name="marital_status" phpName="MaritalStatus" type="ENUM" valueSet="Single,NeverMarried,Married,Divorced,Widowed,LegallySeperated,MarriageAnnulled,Other"/>
+    <column name="times_married" phpName="TimesMarried" type="INTEGER" sqlType="int unsigned" default="0"/>
+
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1WaiverApplication">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="waiver_people" idMethod="native" phpName="WaiverPeople">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="waiver_application_id" phpName="WaiverApplicationId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="is_current" phpName="IsCurrent" type="ENUM" valueSet="False,True" required="true"/>
+
+    <column name="last_name" phpName="LastName" type="VARCHAR" size="511"/>
+    <column name="first_name" phpName="FirstName" type="VARCHAR" size="511"/>
+    <column name="middle_name" phpName="MiddleName" type="VARCHAR" size="511"/>
+    <column name="birth_last_name" phpName="BirthLastName" type="VARCHAR" size="511"/>
+    <column name="birth_first_name" phpName="BirthFirstName" type="VARCHAR" size="511"/>
+    <column name="birth_middle_name" phpName="BirthMiddleName" type="VARCHAR" size="511"/>
+    <column name="other_names" phpName="OtherNames" type="VARCHAR" size="511"/>
+    <column name="birthday" phpName="Birthday" type="VARCHAR" size="16"/>
+    <column name="birth_city" phpName="BirthCity" type="VARCHAR" size="511"/>
+    <column name="birth_province" phpName="BirthProvince" type="VARCHAR" size="511"/>
+    <column name="birth_country" phpName="BirthCountry" type="VARCHAR" size="511"/>
+
+    <column name="a_num" phpName="ANum" type="VARCHAR" size="31"/>
+
+    <column name="current_city" phpName="CurrentCity" type="VARCHAR" size="511"/>
+    <column name="current_country" phpName="CurrentCountry" type="VARCHAR" size="511"/>
+
+    <column name="deceased" phpName="Deceased" type="ENUM" valueSet="False,True" default="False"/>
+    <column name="marriage_date" phpName="MarriageDate" type="VARCHAR" size="16"/>
+    <column name="marriage_city" phpName="MarriageCity" type="VARCHAR" size="511"/>
+    <column name="marriage_country" phpName="MarriageCountry" type="VARCHAR" size="511"/>
+    <column name="termination_date" phpName="TerminationDate" type="VARCHAR" size="16"/>
+    <column name="termination_city" phpName="TerminationCity" type="VARCHAR" size="511"/>
+    <column name="termination_country" phpName="TerminationCountry" type="VARCHAR" size="511"/>
+
+
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="stage_1_waiver_application" phpName="Stage1WaiverApplication" >
+      <reference local="waiver_application_id" foreign="file_id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+  <table name="stage_1_employment_history" idMethod="native" phpName="Stage1EmploymentHistory">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="socialSecurityNumber" phpName="SocialSecurityNumber" type="VARCHAR" size="15"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1EmploymentHistory">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_job" idMethod="native" phpName="Stage1Job">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="stage_1_employment_history_id" phpName="Stage1EmploymentHistoryId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="status" phpName="Status" type="ENUM"
+            valueSet="Employed, SelfEmployed, Retired, Unemployed, Homemaker, Student"/>
+    <column name="company_name" phpName="CompanyName" type="VARCHAR" size="254"/>
+    <column name="occupation" phpName="Occupation" type="VARCHAR" size="254"/>
+    <column name="street" phpName="Street" type="VARCHAR" size="511"/>
+    <column name="city" phpName="City" type="VARCHAR" size="511"/>
+    <column name="province" phpName="Province" type="VARCHAR" size="511"/>
+    <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="63"/>
+    <column name="start_month" phpName="StartMonth" type="VARCHAR" size="3"/>
+    <column name="start_year" phpName="StartYear" type="VARCHAR" size="5"/>
+    <column name="end_month" phpName="EndMonth" type="VARCHAR" size="3"/>
+    <column name="end_year" phpName="EndYear" type="VARCHAR" size="5"/>
+    <column name="to_present" phpName="ToPresent" type="ENUM" valueSet="False,True" default="False" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="stage_1_employment_history" phpName="Stage1EmploymentHistory" refPhpName="Stage1Job">
+      <reference local="stage_1_employment_history_id" foreign="file_id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_immigration_history" idMethod="native" phpName="Stage1ImmigrationHistory">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="refused_entry" phpName="RefusedEntry" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="refused_entry_date" phpName="RefusedEntryDate" type="VARCHAR" size="16"/>
+    <column name="refused_entry_reason" phpName="RefusedEntryReason" type="VARCHAR" size="255"/>
+
+    <column name="first_waiver" phpName="FirstWaiver" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="previous_waiver_expiry_date" phpName="PreviousWaiverExpiryDate" type="TIMESTAMP"/>
+    <column name="previous_waiver_length" phpName="PreviousWaiverLength" type="VARCHAR" size="63"/>
+
+    <column name="travel_purpose" phpName="TravelPurpose" type="ENUM"
+            valueSet="Vacation,Business,Family,Other"/>
+    <column name="travel_purpose_other_details" phpName="TravelPurposeOtherDetails" type="VARCHAR" size="255"/>
+
+    <column name="lived_in_us" phpName="LivedInUs" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="lived_in_us_arrival_date" phpName="LivedInUsArrivalDate" type="VARCHAR" size="8"/>
+    <column name="lived_in_us_departure_date" phpName="LivedInUsDepartureDate" type="VARCHAR" size="8"/>
+
+    <column name="type_of_status" phpName="TypeOfStatus" type="VARCHAR" size="127"/>
+
+    <column name="applied_for_status" phpName="AppliedForStatus" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="type_of_status_application" phpName="TypeOfStatusApplication" type="VARCHAR" size="127"/>
+    <column name="location_filed" phpName="LocationFiled" type="VARCHAR" size="127"/>
+    <column name="outcome" phpName="Outcome" type="VARCHAR" size="255"/>
+
+    <column name="banned" phpName="Banned" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="banned_date" phpName="BannedDate" type="TIMESTAMP"/>
+    <column name="banned_duration" phpName="BannedDuration" type="ENUM"
+            valueSet="5yrs,10yrs,20yrs,Indefinite"/>
+    <column name="banned_reason" phpName="BannedReason" type="VARCHAR" size="255"/>
+
+    <column name="deported" phpName="Deported" type="ENUM"
+            valueSet="No,Yes"/>
+    <column name="deported_date" phpName="DeportedDate" type="TIMESTAMP"/>
+    <column name="deported_reason" phpName="DeportedReason" type="VARCHAR" size="255"/>
+
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1ImmigrationHistory">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_i212" idMethod="native" phpName="Stage1I212">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true" required="true"/>
+    <column name="inadmissible" phpName="Inadmissible" type="ENUM" valueSet="No,Yes,Unsure"/>
+    <column name="reentry_date" phpName="ReentryDate" type="TIMESTAMP"/>
+    <column name="last_departure_date" phpName="LastDepartureDate" type="TIMESTAMP"/>
+    <column name="lawful_relative" phpName="LawfulRelative" type="ENUM" valueSet="No,Yes"/>
+    <column name="relative_last_name" phpName="RelativeLastName" type="VARCHAR" size="511"/>
+    <column name="relative_first_name" phpName="RelativeFirstName" type="VARCHAR" size="511"/>
+    <column name="relative_middle_name" phpName="RelativeMiddleName" type="VARCHAR" size="511"/>
+    <column name="relative_relationship" phpName="RelativeRelationship" type="VARCHAR" size="127"/>
+    <column name="relative_birthday" phpName="RelativeBirthday" type="VARCHAR" size="16"/>
+    <column name="relative_birth_city" phpName="RelativeBirthCity" type="VARCHAR" size="511"/>
+    <column name="relative_birth_country" phpName="RelativeBirthCountry" type="VARCHAR" size="511"/>
+    <column name="relative_is_a" phpName="RelativeIsA" type="ENUM" valueSet="Citizen,Resident"/>
+    <column name="admission_city" phpName="AdmissionCity" type="VARCHAR" size="255"/>
+    <column name="admission_state" phpName="AdmissionState" type="VARCHAR" size="128"/>
+    <column name="entry_immigration_status" phpName="EntryImmigrationStatus" type="VARCHAR" size="255"/>
+    <column name="current_immigration_status" phpName="CurrentImmigrationStatus" type="VARCHAR" size="255"/>
+    <column name="a_num" phpName="ANum" type="VARCHAR" size="31"/>
+
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1I212">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_biography" idMethod="native" phpName="Stage1Biography">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="gender" phpName="Gender" type="ENUM"
+            valueSet="Male,Female"/>
+    <column name="ethnicity" phpName="Ethnicity" type="ENUM"
+            valueSet="Hispanic,NonHispanic"/>
+
+    <column name="is_white" phpName="IsWhite" type="ENUM"
+            valueSet="False,True"/>
+    <column name="is_native" phpName="isNative" type="ENUM"
+            valueSet="False,True"/>
+    <column name="is_asian" phpName="IsAsian" type="ENUM"
+            valueSet="False,True"/>
+    <column name="is_black" phpName="IsBlack" type="ENUM"
+            valueSet="False,True"/>
+    <column name="is_hawaiian" phpName="IsHawaiian" type="ENUM"
+            valueSet="False,True"/>
+
+    <column name="height_feet" phpName="HeightFeet" type="INTEGER" sqlType="int unsigned"/>
+    <column name="height_inches" phpName="HeightInches" type="INTEGER" sqlType="int unsigned"/>
+    <column name="weight_lb" phpName="WeightLb" type="INTEGER" sqlType="int unsigned"/>
+
+    <column name="eye_color" phpName="EyeColor" type="ENUM"
+            valueSet="Black,Brown,Hazel,Green,Blue,Gray,Maroon,Pink,Other"/>
+    <column name="hair_color" phpName="HairColor" type="ENUM"
+            valueSet="Bald,Red,Gray,Blonde,Black,Sandy,Brown,White,Other"/>
+
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Biography">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_charges" idMethod="native" phpName="Stage1Charge">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="offence" phpName="Offence" type="VARCHAR" size="511"/>
+    <column name="appearance" phpName="Appearance" type="VARCHAR" size="511"/>
+    <column name="police" phpName="Police" type="VARCHAR" size="511"/>
+    <column name="court" phpName="Court" type="VARCHAR" size="511"/>
+    <column name="punishment" phpName="Punishment" type="VARCHAR" size="511"/>
+    <column name="restitution" phpName="Restitution" type="VARCHAR" size="127"/>
+    <column name="paid" phpName="Paid" type="ENUM" valueSet="False, True"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Charge">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_1_signatures" idMethod="native" phpName="Stage1Signature">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="email" phpName="Email" type="VARCHAR" size="511"/>
+    <column name="ip" phpName="IP" type="VARCHAR" size="63"/>
+    <column name="encoded_signature" phpName="EncodedSignature" type="CLOB" />
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Signature">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+  <table name="stage_2_infos" idMethod="native" phpName="Stage2Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage2Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_3_infos" idMethod="native" phpName="Stage3Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="confirmed_date_taken" phpName="ConfirmedDateTaken" type="TIMESTAMP"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_3a_infos" idMethod="native" phpName="Stage3aInfo">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3aInfo">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_3b_infos" idMethod="native" phpName="Stage3bInfo">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3bInfo">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_4_infos" idMethod="native" phpName="Stage4Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_4a_infos" idMethod="native" phpName="Stage4aInfo">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="jump_user_to_part" phpName="JumpUserToPart" type="VARCHAR" size="31"/>
+    <column name="needs_address" phpName="NeedsAddress" type="ENUM" valueSet="False, True"/>
+    <column name="needs_mailing_explainer" phpName="NeedsMailingExplainer" type="ENUM" valueSet="False, True"/>
+    <column name="needs_multiple_explainer" phpName="NeedsMultipleExplainer" type="ENUM" valueSet="False, True"/>
+    <column name="needs_additional_docs" phpName="NeedsAdditionalDocs" type="ENUM" valueSet="False, True"/>
+    <column name="needs_drivers" phpName="NeedsDrivers" type="ENUM" valueSet="False, True"/>
+    <column name="needs_signature" phpName="NeedsSignature" type="ENUM" valueSet="False, True"/>
+    <column name="needs_measurable_benefit" phpName="needsMeasurableBenefit" type="ENUM" valueSet="False, True"/>
+    <column name="pay_by" phpName="PayBy" type="ENUM" valueSet="CreditCard, MoneyOrder"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="explain_mailing" phpName="ExplainMailing" type="LONGVARCHAR"/>
+    <column name="explain_multiple" phpName="ExplainMultiple" type="LONGVARCHAR"/>
+    <column name="benefit_how" phpName="BenefitHow" type="LONGVARCHAR"/>
+    <column name="benefit_changes_made" phpName="BenefitChangesMade" type="LONGVARCHAR"/>
+    <column name="benefit_offences" phpName="BenefitOffences" type="LONGVARCHAR"/>
+    <column name="benefit_history" phpName="BenefitHistory" type="LONGVARCHAR"/>
+    <column name="benefit_race" phpName="BenefitRace" type="LONGVARCHAR"/>
+    <column name="benefit_sexual" phpName="BenefitSexual" type="LONGVARCHAR"/>
+    <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4aInfo">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_4aw_infos" idMethod="native" phpName="Stage4awInfo">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="port_of_entry_id" phpName="PortOfEntryId" type="INTEGER" sqlType="int unsigned"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="jump_user_to_part" phpName="JumpUserToPart" type="VARCHAR" size="31"/>
+    <column name="cardholder_name" phpName="CardholderName" type="VARCHAR" size="511"/>
+    <column name="last4" phpName="Last4" type="VARCHAR" size="7"/>
+    <column name="card_type" phpName="CardType" type="ENUM" valueSet="MC, VISA, AMEX"/>
+    <column name="street1" phpName="Street1" type="VARCHAR" size="511"/>
+    <column name="street2" phpName="Street2" type="VARCHAR" size="511"/>
+    <column name="city" phpName="City" type="VARCHAR" size="511"/>
+    <column name="province" phpName="Province" type="VARCHAR" size="511"/>
+    <column name="country" phpName="Country" type="VARCHAR" size="511"/>
+    <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+    <column name="encrypted" phpName="Encrypted" type="LONGVARCHAR"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4awInfo">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <foreign-key foreignTable="ports_of_entry" phpName="PortOfEntry" refPhpName="Stage4awInfo">
+      <reference local="port_of_entry_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_5_infos" idMethod="native" phpName="Stage5Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage5Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_6_infos" idMethod="native" phpName="Stage6Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage6Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="stage_7_infos" idMethod="native" phpName="Stage7Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="Stage7Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+
+  <!--start destruciton specific stages-->
+  <table name="des_stage_6_info" idMethod="native" phpName="DesStage6Info">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage6Info">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="des_stage_7_a1" idMethod="native" phpName="DesStage7a1">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a1">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="des_stage_7_a2" idMethod="native" phpName="DesStage7a2">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a2">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="des_stage_7_a3" idMethod="native" phpName="DesStage7a3">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
+    <column name="note" phpName="Note" type="LONGVARCHAR"/>
+      <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a3">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+
+
+  <!--end destruciton specific stages-->
+  <table name="notification_rules" idMethod="native" phpName="NotificationRule">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="stage" phpName="Stage"  type="VARCHAR" size="7"  required="true"/>
+      <column name="state" phpName="State" type="VARCHAR" size="63"  required="true"/>
+      <column name="file_types" phpName="FileTypes" type="VARCHAR" size="255"/>
+    <column name="note_required" phpName="NoteRequired" type="ENUM" valueSet="False,True" required="true" default="False"/>
+    <column name="admin_action_only" phpName="AdminActionOnly" type="ENUM" valueSet="False,True" required="true" default="True"/>
+    <column name="subject" phpName="Subject" type="VARCHAR" size="127" required="true" default="Notification"/>
+    <column name="template" phpName="Template" type="VARCHAR" size="64" required="true"/>
+    <index name="stage_state">
+      <index-column name="stage"/>
+      <index-column name="state"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="delete_queue" idMethod="native" phpName="DeleteQueue">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"
+            required="true"/>
+    <column name="queued_by" phpName="QueuedBy" type="VARCHAR" required="true" size="127"/>
+    <column name="reason" phpName="Reason" type="ENUM" valueSet="ApprovalTimeout,StaffTrigger" required="true"/>
+    <column name="delete_on" phpName="DeleteOn" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="DeleteQueue">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="delete_on">
+      <index-column name="delete_on"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="delete_log" idMethod="native" phpName="DeleteLog">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
+            required="true"/>
+    <column name="queued_by" phpName="QueuedBy" type="VARCHAR" required="true" size="127"/>
+    <column name="details" phpName="Details" type="VARCHAR" required="true" size="511"/>
+    <column name="reason" phpName="Reason" type="ENUM" valueSet="ApprovalTimeout,StaffTrigger" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="activity_stream" idMethod="native" phpName="ActivityStream">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="BIGINT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="action_taken_by_id" phpName="ActionTakenById" type="INTEGER" sqlType="int unsigned"/>
+    <column name="action_taken_by_name" phpName="ActionTakenByName" type="VARCHAR" size="511" required="true"/>
+    <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"/>
+    <column name="action" phpName="Action" type="VARCHAR" size="255" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+      <index name="action">
+          <index-column name="action"/>
+          <vendor type="mysql">
+              <parameter name="Index_type" value="FULLTEXT"/>
+          </vendor>
+      </index>
+      <index name="action_taken_by_name">
+          <index-column name="action_taken_by_name"/>
+      </index>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="ActivityStream">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <foreign-key foreignTable="users" phpName="User" refPhpName="ActivityStream">
+      <reference local="user_id" foreign="id"/>
+    </foreign-key>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="uploaded_file_metadata" idMethod="native" phpName="UploadedFileMetadata">
+    <column name="file_path" phpName="FilePath" type="VARCHAR" size="511" primaryKey="true" required="true"/>
+    <column name="staff_name" phpName="StaffName" type="VARCHAR" size="511" required="false"/>
+    <column name="is_checked" phpName="IsChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="in_digital_file" phpName="InDigitalFile" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="needs_follow_up" phpName="NeedsFollowUp" type="ENUM" valueSet="False, True" default="False" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <!--
+    Stores source uploads for each file-processing namespace.
+    Processing results and human-entered data belong in separate tables.
+  -->
+  <table name="file_processing_uploads" idMethod="native" phpName="FileProcessingUpload">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="storage_namespace" phpName="StorageNamespace" type="VARCHAR" size="127" required="true"/>
+    <column name="original_file_name" phpName="OriginalFileName" type="VARCHAR" size="511" required="true"/>
+    <column name="stored_file_path" phpName="StoredFilePath" type="VARCHAR" size="1023" required="true"/>
+    <column name="extracted_data" phpName="ExtractedData" type="LONGVARCHAR"/>
+    <column name="uploaded_by" phpName="UploadedBy" type="VARCHAR" size="511" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="FileProcessingUpload">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="file_processing_upload_file_namespace">
+      <index-column name="file_id"/>
+      <index-column name="storage_namespace"/>
+    </index>
+    <index name="storage_namespace">
+      <index-column name="storage_namespace"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="rcmp_record" idMethod="native" phpName="RcmpRecord">
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true" primaryKey="true"/>
+    <!-- Birth dates are calendar dates, including dates before the Unix epoch. -->
+    <column name="dob" phpName="Dob" type="DATE"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpRecord">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="rcmp_charge_locations" idMethod="native" phpName="RcmpChargeLocation">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="charge_location" phpName="ChargeLocation" type="VARCHAR" size="254" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpChargeLocation">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="rcmp_record_name" idMethod="native" phpName="RcmpRecordName">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <column name="first_name" phpName="FirstName" type="VARCHAR" size="127"/>
+    <column name="last_name" phpName="LastName" type="VARCHAR" size="127"/>
+    <column name="middle_name" phpName="MiddleName" type="VARCHAR" size="127"/>
+    <column name="is_applicant_name" phpName="IsApplicantName" type="ENUM" valueSet="False,True" default="False" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpRecordName">
+      <reference local="file_id" foreign="id"/>
+    </foreign-key>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <index name="updated">
+      <index-column name="updated"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="log_webhook_calls" idMethod="native" phpName="LogWebhookCalls">
+    <column name="id" phpName="Id"  type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="source" phpName="Source" type="VARCHAR" size="31" required="true"/>
+    <column name="type" phpName="Type" type="VARCHAR" size="31" required="true"/>
+    <column name="data" phpName="Data" type="CLOB"/>
+    <column name="result_table" phpName="ResultTable" type="VARCHAR" size="31"/>
+    <column name="result_table_id" phpName="ResultTableId" type="VARCHAR" size="31"/>
+    <column name="error" phpName="Error" type="VARCHAR" size="511"/>
+    <column name="created" phpName="Created" type="TIMESTAMP"/>
+    <index name="source">
+      <index-column name="source"/>
+    </index>
+    <index name="type">
+      <index-column name="type"/>
+    </index>
+    <index name="result_table">
+      <index-column name="result_table"/>
+    </index>
+    <index name="result_table_id">
+      <index-column name="result_table_id"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="sendgrid_messages" idMethod="native" phpName="SendgridMessage">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="bigint unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="email" phpName="Email" type="VARCHAR" size="511" required="true"/>
+    <column name="sg_message_id" phpName="SgMessageId" type="VARCHAR" size="255" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP"/>
+    <index name="email">
+      <index-column name="email"/>
+    </index>
+    <index name="sg_message_id">
+      <index-column name="sg_message_id"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="sendgrid_message_events" idMethod="native" phpName="SendgridMessageEvent">
+    <column name="id" phpName="Id" type="BIGINT" sqlType="bigint unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="sendgrid_message_id" phpName="SendgridMessageId" type="BIGINT" sqlType="bigint unsigned"
+            required="true"/>
+    <column name="event" phpName="Event" type="VARCHAR" size="127" required="true"/>
+    <column name="attempt" phpName="Attempt" type="INTEGER" sqlType="int unsigned"/>
+    <column name="created" phpName="Created" type="TIMESTAMP"/>
+    <foreign-key foreignTable="sendgrid_messages" phpName="SendgridMessage" refPhpName="SendgridMessageEvent">
+      <reference local="sendgrid_message_id" foreign="id"/>
+    </foreign-key>
+    <index name="event">
+      <index-column name="event"/>
+    </index>
+    <index name="attempt">
+      <index-column name="attempt"/>
+    </index>
+    <index name="created">
+      <index-column name="created"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="ports_of_entry" idMethod="native" phpName="PortsOfEntry">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="int unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="name_html" phpName="NameHtml" type="VARCHAR" size="511" required="true"/>
+    <column name="region" phpName="Region" type="VARCHAR" size="32" required="true"/>
+    <index name="region">
+      <index-column name="region"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+  <table name="decrypt_access" idMethod="native" phpName="DecryptAccess">
+    <column name="id" phpName="Id" type="INTEGER" sqlType="INT unsigned" primaryKey="true" autoIncrement="true"
+            required="true"/>
+    <column name="email" phpName="Email" type="VARCHAR" size="127" required="true"/>
+    <index name="email">
+      <index-column name="email"/>
+    </index>
+    <vendor type="mysql">
+      <parameter name="Engine" value="InnoDB"/>
+      <parameter name="Charset" value="utf8mb4"/>
+      <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+    </vendor>
+  </table>
+</database>

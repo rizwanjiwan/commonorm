@@ -1,0 +1,35 @@
+{
+    "name": "rizwanjiwan/commonorm",
+    "description": "Generated Propel-style typed models and queries powered by Doctrine ORM and standard Doctrine XML.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.5",
+        "ext-dom": "*",
+        "ext-simplexml": "*",
+        "ext-tokenizer": "*",
+        "ext-pdo": "*",
+        "rizwanjiwan/commonpub": "dev-main",
+        "doctrine/orm": "^3.8",
+        "doctrine/dbal": "^4.4",
+        "doctrine/migrations": "^3.10",
+        "doctrine/data-fixtures": "^2.3",
+        "doctrine/inflector": "^2.1",
+        "symfony/console": "^7.4 || ^8.0",
+        "symfony/cache": "^7.4 || ^8.0",
+        "psr/log": "^3.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.5"
+    },
+    "autoload": {"psr-4": {"rizwanjiwan\\commonorm\\": "src/"}},
+    "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
+    "bin": ["bin/commonorm"],
+    "repositories": [{"type": "vcs", "url": "https://github.com/rizwanjiwan/commonpub.git"}],
+    "scripts": {"test": "phpunit", "test:mysql": "phpunit --group mysql"},
+    "config": {
+        "platform": {"php": "8.5.0"},
+        "sort-packages": true,
+        "allow-plugins": {"php-http/discovery": false, "tbachert/spi": false}
+    }
+}

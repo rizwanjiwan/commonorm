@@ -1,0 +1,336 @@
+<?php
+
+declare(strict_types=1);
+
+namespace rizwanjiwan\commonorm\Generation;
+
+use InvalidArgumentException;
+use Psr\Log\LoggerInterface;
+use rizwanjiwan\commonorm\Configuration;
+use rizwanjiwan\commonorm\Mapping\Association;
+use rizwanjiwan\commonorm\Mapping\Field;
+use rizwanjiwan\commonorm\Mapping\MappingReader;
+use rizwanjiwan\commonorm\Mapping\Model;
+
+/** Deterministic generation of explicit typed methods; editable concrete classes are created once. */
+class Generator
+{
+    private readonly Configuration $configuration;
+    private LoggerInterface $log;
+    /** @var array<class-string, Model> Complete mapping catalog for relationship validation. */
+    private array $models = [];
+
+    /** Use project paths and its normal logger for build reporting.
+     * @param Configuration $configuration Destination project.
+     * @return void
+     */
+    public function __construct(Configuration $configuration)
+    {
+        $this->configuration = $configuration;
+        $this->log = $configuration->logger;
+    }
+
+    /** Validate and render the entire build before replacing any owned base files.
+     * @param bool $check Check generated output without writing files.
+     * @return BuildResult Model count and differing paths.
+     * @throws \Exception If mappings, relationships, generated syntax, or writes are invalid.
+     */
+    public function build(bool $check = false): BuildResult
+    {
+        $this->models = (new MappingReader())->read($this->configuration);
+        $generated = [];
+        $editable = [];
+        $root = $this->configuration->sourceDirectory;
+        $namespace = $this->configuration->namespace;
+        foreach ($this->models as $model) {
+            $name = $model->shortName();
+            $generated[$root.'/entities/base/'.$name.'Base.php'] = $this->entity($model);
+            $generated[$root.'/query/base/'.$name.'QueryBase.php'] = $this->query($model);
+            $generated[$root.'/repositories/base/'.$name.'RepositoryBase.php'] = $this->repository($model);
+            foreach (['entities' => $name, 'query' => $name.'Query', 'repositories' => $name.'Repository'] as $directory => $class) {
+                $editable[$root.'/'.$directory.'/'.$class.'.php'] = $this->header($namespace.'\\'.$directory, false)
+                    .'/** Application behavior for '.$name.'. This file is preserved by commonorm build. */'."\n"
+                    .'class '.$class.' extends base\\'.$class.'Base'."\n{\n}\n";
+            }
+        }
+        foreach (['Comparison', 'SortDirection'] as $enum) {
+            $source = file_get_contents(dirname(__DIR__).'/'.$enum.'.php');
+            $source = str_replace('namespace rizwanjiwan\\commonorm;', 'namespace '.$namespace.';', $source);
+            $generated[$root.'/'.$enum.'.php'] = str_replace('declare(strict_types=1);', 'declare(strict_types=1);'."\n\n/** ".Files::MARKER.'; edit the mappings and rebuild. */', $source);
+        }
+        $generated[$root.'/EntityManagerFactoryBase.php'] = $this->header($namespace)
+            .'/** Generated bootstrap extension point. Connection configuration remains application-owned. */'."\n"
+            .'class EntityManagerFactoryBase extends \\rizwanjiwan\\commonorm\\Runtime\\EntityManagerFactory'."\n{\n}\n";
+        $editable[$root.'/EntityManagerFactory.php'] = $this->header($namespace, false)
+            .'/** Application factory customizations; inherited bootstrap uses standard Doctrine XML. */'."\n"
+            .'class EntityManagerFactory extends EntityManagerFactoryBase'."\n{\n}\n";
+        $registry = $this->header($namespace.'\\types')
+            .'/** Generated enum registration for application or custom Doctrine CLI bootstrap. */'."\nclass TypeRegistry\n{\n"
+            .'    /** Register schema-owned enum definitions through DBAL\'s existing type registry.'."\n"
+            .'     * @return void'."\n"
+            .'     * @throws \\LogicException If a type name already has a different definition.'."\n"
+            .'     */'."\n    public static function register(): void\n    {\n";
+        foreach ($this->models as $model) {
+            foreach ($model->fields as $field) {
+                if ($field->labels() !== []) {
+                    $registry .= '        \\rizwanjiwan\\commonorm\\Types\\TypeRegistry::registerEnum(\\'.$model->class.'::'.$field->constantPrefix().'_TYPE, \\'.$model->class.'::'.$field->constantPrefix().'_VALUES);'."\n";
+                }
+            }
+        }
+        $registry .= "    }\n}\n";
+        $generated[$root.'/types/TypeRegistry.php'] = $registry;
+        // Preflight all PHP syntax and destination ownership before writing the first file.
+        foreach ($generated as $path => $contents) { Files::write($path, $contents, true, true); }
+        foreach ($editable as $path => $contents) { token_get_all($contents, TOKEN_PARSE); }
+        $changed = [];
+        foreach ($generated as $path => $contents) {
+            if (Files::write($path, $contents, true, $check)) { $changed[] = $path; }
+        }
+        foreach ($editable as $path => $contents) {
+            if (Files::write($path, $contents, false, $check)) { $changed[] = $path; }
+        }
+        $this->log->info('Built '.count($this->models).' model definitions; '.count($changed).' files differ.');
+        return new BuildResult(count($this->models), $changed);
+    }
+
+    /** Generate the core model data without putting manager state on each entity.
+     * @param Model $model Concrete entity definition.
+     * @return string Complete generated entity base.
+     * @throws InvalidArgumentException If enum constants collide or a relationship is unsupported.
+     */
+    private function entity(Model $model): string
+    {
+        $name = $model->shortName();
+        $namespace = $this->configuration->namespace;
+        $code = $this->header($namespace.'\\entities\\base')
+            .'/** Core data for '.$name.'; domain behavior belongs in the concrete entity. */'."\n"
+            .'class '.$name.'Base implements \\rizwanjiwan\\commonorm\\EntityInterface'."\n{\n"
+            .'    /** Physical table mapped by this model. */'."\n    public const string TABLE_NAME = ".var_export($model->table, true).";\n";
+        foreach ($model->fields as $field) {
+            $prefix = $field->constantPrefix();
+            $method = ucfirst($field->name);
+            $code .= '    /** Physical column for get'.$method.'()/set'.$method.'(). */'."\n    public const string COL_".$prefix.' = '.var_export($field->column, true).";\n";
+            if ($field->labels() !== []) {
+                $constants = [];
+                foreach ($field->labels() as $label) {
+                    $constant = $prefix.'_'.strtoupper(preg_replace('/[^A-Za-z0-9_]/', '_', $label));
+                    if (in_array($constant, $constants, true) || in_array($constant, [$prefix.'_VALUES', $prefix.'_TYPE'], true)) { throw new InvalidArgumentException('Enum constant collision in '.$model->class.'.'.$field->name.'.'); }
+                    $constants[] = $constant;
+                    $code .= '    /** Value for '.$field->column.'; accepted by set'.$method.'(). See '.$prefix.'_VALUES. */'."\n    public const string ".$constant.' = '.var_export($label, true).";\n";
+                }
+                $references = [];
+                foreach ($constants as $constant) { $references[] = 'self::'.$constant; }
+                $code .= '    /** Ordered values for '.$field->column.'; get'.$method.'()/set'.$method.'() expose these labels. */'."\n    public const array ".$prefix.'_VALUES = ['.implode(', ', $references)."];\n"
+                    .'    /** DBAL conversion identifier for '.$field->column.' and its '.$prefix.'_VALUES. */'."\n    public const string ".$prefix.'_TYPE = '.var_export($field->type, true).";\n";
+            }
+        }
+        foreach ($model->associations as $association) {
+            $code .= '    /** Physical foreign-key column exposed by get'.ucfirst($association->scalarName).'(). */'."\n    public const string COL_".strtoupper($association->column).' = '.var_export($association->column, true).";\n";
+        }
+        foreach ($model->fields as $field) {
+            $type = $field->phpType();
+            $default = $this->defaultValue($field);
+            $code .= '    /** Current '.$field->column.' value; SQL constraints are enforced when persisted. */'."\n    protected ".$type.'|null $'.$field->name.' = '.var_export($default, true).";\n";
+        }
+        foreach ($model->associations as $association) {
+            $this->targetField($association);
+            $code .= '    /** Owning association backed by '.$association->column.'. */'."\n    protected ?\\".$association->target.' $'.$association->name." = null;\n";
+        }
+        foreach ($model->fields as $field) {
+            $type = $field->phpType().'|null';
+            $method = ucfirst($field->name);
+            $see = $field->labels() === [] ? '' : '     * @see self::'.$field->constantPrefix()."_VALUES Accepted labels in storage order.\n";
+            $code .= '    /** Read '.$field->column.'.'."\n     * @return ".$type.' Current value; null also represents an uninitialized required field.'."\n".$see."     */\n"
+                .'    public function get'.$method.'(): '.$type."\n    {\n        return \$this->".$field->name.";\n    }\n"
+                .'    /** Assign '.$field->column.'; persistence remains an explicit repository operation.'."\n     * @param ".$type.' $value New value.'."\n     * @return static This model.\n".$see;
+            if ($field->labels() !== []) { $code .= '     * @throws \\InvalidArgumentException If the enum label is not accepted.'."\n"; }
+            $code .= "     */\n    public function set".$method.'('.$type.' $value): static'."\n    {\n        \$this->".$field->name.' = '
+                .($field->labels() === [] ? '$value' : '\\rizwanjiwan\\commonorm\\Types\\OrdinalEnumType::validateLabel($value, self::'.$field->constantPrefix().'_VALUES)').";\n        return \$this;\n    }\n";
+        }
+        foreach ($model->associations as $association) {
+            $field = $this->targetField($association);
+            $method = ucfirst($association->name);
+            $scalarMethod = ucfirst($association->scalarName);
+            $targetGetter = 'get'.ucfirst($field->name);
+            $type = $field->phpType().'|null';
+            $code .= '    /** Read the associated concrete model.'."\n     * @return \\".$association->target.'|null Related model.'."\n     */\n"
+                .'    public function get'.$method.'(): ?\\'.$association->target."\n    {\n        return \$this->".$association->name.";\n    }\n"
+                .'    /** Associate an already-authorized model.'."\n     * @param \\".$association->target.'|null $value Related model.'."\n     * @return static This model.\n     */\n"
+                .'    public function set'.$method.'(?\\'.$association->target.' $value): static'."\n    {\n        \$this->".$association->name." = \$value;\n        return \$this;\n    }\n"
+                .'    /** Read '.$association->column.' from its owning association.'."\n     * @return ".$type.' Related identifier.'."\n     */\n"
+                .'    public function get'.$scalarMethod.'(): '.$type."\n    {\n        return \$this->".$association->name.'?->'.$targetGetter."();\n    }\n"
+                .'    /** Associate an identifier that the caller has already authorized. A reference does not prove existence.'."\n     * @param ".$type.' $value Related identifier, or null.'."\n     * @return static This model.\n     * @throws \\Exception If a request manager or Doctrine reference cannot be resolved.\n     */\n"
+                .'    public function set'.$scalarMethod.'('.$type.' $value): static'."\n    {\n        \$this->".$association->name.' = $value === null ? null : \\rizwanjiwan\\commonorm\\Runtime\\Scope::manager()->getReference(\\'.$association->target."::class, \$value);\n        return \$this;\n    }\n";
+        }
+        $repository = '\\'.$namespace.'\\repositories\\'.$name.'Repository';
+        $code .= '    /** Resolve the concrete repository from Doctrine\'s own cache.'."\n     * @param \\Doctrine\\ORM\\EntityManagerInterface|null \$entityManager Explicit scope or the bound request manager.\n     * @return ".$repository.' Model repository.'."\n     * @throws \\Exception If manager setup or repository mapping fails.\n     */\n"
+            .'    public static function getRepository(?\\Doctrine\\ORM\\EntityManagerInterface $entityManager = null): '.$repository."\n    {\n        return (\$entityManager ?? \\rizwanjiwan\\commonorm\\Runtime\\Scope::manager())->getRepository(\\".$model->class."::class);\n    }\n}\n";
+        return $code;
+    }
+
+    /** Generate per-column filter/order methods and named relationship joins.
+     * @param Model $model Model being queried.
+     * @return string Complete generated query base.
+     * @throws InvalidArgumentException If a relationship points to an unsupported identifier.
+     */
+    private function query(Model $model): string
+    {
+        $namespace = $this->configuration->namespace;
+        $name = $model->shortName();
+        $code = $this->header($namespace.'\\query\\base')
+            .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n\n"
+            .'/** Explicit typed query methods for '.$name.'.'."\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
+            .'class '.$name.'QueryBase extends \\rizwanjiwan\\commonorm\\Query\\Query'."\n{\n"
+            .'    /** Declare the concrete mapped entity.'."\n     * @return class-string<\\".$model->class."> Entity class.\n     */\n"
+            .'    protected static function modelClass(): string'."\n    {\n        return \\".$model->class."::class;\n    }\n";
+        foreach ($model->fields as $field) { $code .= $this->queryField($field, 'e.'.$field->name); }
+        foreach ($model->associations as $association) {
+            $target = $this->targetField($association);
+            $field = new Field($association->scalarName, $association->column, $target->type, $association->nullable);
+            $code .= $this->queryField($field, 'IDENTITY(e.'.$association->name.')');
+            $method = ucfirst($association->name);
+            $alias = 'related_'.$association->name;
+            $code .= '    /** Join '.$association->name.'; fetch=true also hydrates it to avoid per-row reads.'."\n     * @param bool \$fetch Whether to select the related entity.\n     * @return static This query.\n     */\n"
+                .'    public function join'.$method.'(bool $fetch = false): static'."\n    {\n        if (!in_array(".var_export($alias, true).', $this->query->getAllAliases(), true)) {'."\n            \$this->query->leftJoin(".var_export('e.'.$association->name, true).', '.var_export($alias, true).");\n        }\n        if (\$fetch) {\n            \$this->query->addSelect(".var_export($alias, true).");\n        }\n        return \$this;\n    }\n"
+                .'    /** Filter through an authorized related model.'."\n     * @param \\".$association->target.'|null $value Related model.'."\n     * @return static This query.\n     * @throws \\InvalidArgumentException If a non-null related model has no identifier.\n     */\n"
+                .'    public function filterBy'.$method.'(?\\'.$association->target.' $value): static'."\n    {\n        \$id = \$value?->get".ucfirst($target->name)."();\n        if (\$value !== null && \$id === null) {\n            throw new \\InvalidArgumentException('Related filters require a persisted identifier.');\n        }\n        return \$this->filterBy".ucfirst($association->scalarName)."(\$id);\n    }\n";
+        }
+        return $code."}\n";
+    }
+
+    /** Render the two explicit query operations for one scalar expression.
+     * @param Field $field Public scalar contract.
+     * @param string $expression Generated DQL field or IDENTITY expression.
+     * @return string Filter and order method source.
+     */
+    private function queryField(Field $field, string $expression): string
+    {
+        $method = ucfirst($field->name);
+        $scalar = $field->phpType();
+        $type = $scalar === 'array' ? 'array|null' : $scalar.'|array|null';
+        $validation = match ($scalar) {
+            'int' => 'is_int($item)', 'int|string' => '(is_int($item) || is_string($item))',
+            'float' => '(is_float($item) || is_int($item))', 'bool' => 'is_bool($item)',
+            'string' => 'is_string($item)', '\\DateTimeImmutable' => '$item instanceof \\DateTimeImmutable',
+            default => 'true',
+        };
+        $listCheck = $scalar === 'array' ? '' : "        if (is_array(\$value)) {\n            foreach (\$value as \$item) {\n                if (!(".$validation.")) {\n                    throw new \\InvalidArgumentException('Invalid list value for ".$field->column.".');\n                }\n            }\n        }\n";
+        return '    /** Add a bound comparison for '.$field->column.' immediately.'."\n     * @param ".$scalar.'|list<'.$scalar.'>|null $value Scalar, homogeneous IN/NOT_IN list, or null.'."\n     * @param Comparison \$comparison Closed comparison operator.\n     * @return static This query.\n     * @throws \\InvalidArgumentException If values do not match the comparison.\n     */\n"
+            .'    public function filterBy'.$method.'('.$type.' $value, Comparison $comparison = Comparison::EQUAL): static'."\n    {\n".$listCheck.'        $this->addFilter('.var_export($expression, true).', $value, $comparison, '.var_export($field->type, true).");\n        return \$this;\n    }\n"
+            .'    /** Add ordering by '.$field->column.'; later order methods add tie-breakers.'."\n     * @param SortDirection \$direction Closed sort direction.\n     * @return static This query.\n     */\n"
+            .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->query->addOrderBy(".var_export($expression, true).", \$direction->value);\n        return \$this;\n    }\n";
+    }
+
+    /** Generate the typed query entry point and the exceptional composite-generated-key insert.
+     * @param Model $model Mapped model.
+     * @return string Concrete repository base source.
+     */
+    private function repository(Model $model): string
+    {
+        $namespace = $this->configuration->namespace;
+        $name = $model->shortName();
+        $queryClass = '\\'.$namespace.'\\query\\'.$name.'Query';
+        $code = $this->header($namespace.'\\repositories\\base')
+            .'/** Typed persistence for '.$name.'.'."\n * @extends \\rizwanjiwan\\commonorm\\Repository<\\".$model->class.">\n */\n"
+            .'class '.$name.'RepositoryBase extends \\rizwanjiwan\\commonorm\\Repository'."\n{\n"
+            .'    /** Start a new concrete query using this repository\'s manager.'."\n     * @return ".$queryClass." Independent query.\n     */\n"
+            .'    public function query(): '.$queryClass."\n    {\n        return new ".$queryClass."(\$this->entityManager);\n    }\n";
+        $ids = 0;
+        $generated = null;
+        foreach ($model->fields as $field) {
+            if ($field->identifier) { $ids++; }
+            if ($field->generated) { $generated = $field; }
+        }
+        foreach ($model->associations as $association) { if ($association->identifier) { $ids++; } }
+        if ($ids > 1 && $generated !== null) {
+            $columns = [];
+            $getters = [];
+            $types = [];
+            foreach ($model->fields as $field) {
+                if ($field->name !== $generated->name) {
+                    $columns[] = $field->column;
+                    $getters[] = 'get'.ucfirst($field->name);
+                    $types[] = $field->type;
+                }
+            }
+            foreach ($model->associations as $association) {
+                $columns[] = $association->column;
+                $getters[] = 'get'.ucfirst($association->scalarName);
+                $types[] = $this->targetField($association)->type;
+            }
+            $code .= '    /** Insert a database-generated component of a composite key, which ORM cannot generate.'."\n     * Existing or explicitly assigned identifiers use ordinary ORM persistence.\n     * @param \\".$model->class.' $model Matching model.'."\n     * @return void\n     * @throws \\Exception If validation, persistence, or the database insert fails.\n     */\n"
+                .'    public function save(\\rizwanjiwan\\commonorm\\EntityInterface $model): void'."\n    {\n        \$this->assertModel(\$model);\n        if (\$model->get".ucfirst($generated->name)."() !== null) {\n            parent::save(\$model);\n            return;\n        }\n"
+                .'        $connection = $this->entityManager->getConnection();'."\n"
+                .'        if ($connection->getDatabasePlatform() instanceof \\Doctrine\\DBAL\\Platforms\\SQLitePlatform) {'."\n            throw new \\LogicException('SQLite fixtures must assign the generated component of a composite key explicitly.');\n        }\n"
+                .'        $columns = [];'."\n";
+            foreach ($columns as $column) { $code .= '        $columns[] = $connection->quoteIdentifier('.var_export($column, true).");\n"; }
+            $placeholders = [];
+            foreach ($columns as $position => $column) { $placeholders[] = ':p'.$position; }
+            $code .= '        $statement = $connection->prepare(\'INSERT INTO \'.$connection->quoteIdentifier('.var_export($model->table, true).').\' (\'.implode(\', \', $columns).\') VALUES ('.implode(', ', $placeholders).")');\n";
+            foreach ($getters as $position => $getter) {
+                $code .= '        $statement->bindValue('.var_export('p'.$position, true).', $model->'.$getter.'(), '.var_export($types[$position], true).");\n";
+            }
+            $code .= '        $statement->executeStatement();'."\n        \$model->set".ucfirst($generated->name)."((int) \$connection->lastInsertId());\n    }\n";
+        }
+        return $code."}\n";
+    }
+
+    /** Resolve a relationship's scalar target before writing any generated files.
+     * @param Association $association Owning relationship.
+     * @param list<string> $visited Relationships already followed while resolving a derived identifier.
+     * @return Field Single target identifier definition.
+     * @throws InvalidArgumentException If a target is missing, composite, or references a non-primary field.
+     */
+    private function targetField(Association $association, array $visited = []): Field
+    {
+        $key = $association->target.'.'.$association->referencedColumn;
+        if (in_array($key, $visited, true)) { throw new InvalidArgumentException('Circular derived identifier '.$key.'.'); }
+        $visited[] = $key;
+        $model = $this->models[$association->target] ?? throw new InvalidArgumentException('Missing association target '.$association->target.'.');
+        $field = null;
+        $ids = 0;
+        foreach ($model->fields as $candidate) {
+            if ($candidate->identifier) { $ids++; }
+            if ($candidate->column === $association->referencedColumn) { $field = $candidate; }
+        }
+        foreach ($model->associations as $candidate) {
+            if ($candidate->identifier) { $ids++; }
+            if ($candidate->column === $association->referencedColumn) {
+                $target = $this->targetField($candidate, $visited);
+                $field = new Field($candidate->scalarName, $candidate->column, $target->type, $candidate->nullable, $candidate->identifier);
+            }
+        }
+        if ($field === null || !$field->identifier || $ids !== 1) { throw new InvalidArgumentException('Associations must reference a single primary-key column: '.$association->target); }
+        return $field;
+    }
+
+    /** Convert database defaults into the public PHP representation used by new entities.
+     * @param Field $field Mapped scalar field.
+     * @return mixed Typed default, or null for uninitialized/absent defaults.
+     * @throws InvalidArgumentException If an enum default does not name a valid ordinal.
+     */
+    private function defaultValue(Field $field): mixed
+    {
+        if (!array_key_exists('default', $field->options)) { return null; }
+        $default = $field->options['default'];
+        if ($field->labels() !== []) {
+            return $field->labels()[(int) $default] ?? throw new InvalidArgumentException('Invalid enum default for '.$field->column.'.');
+        }
+        return match ($field->phpType()) {
+            'int' => (int) $default, 'float' => (float) $default,
+            'bool' => in_array($default, ['1', 'true', true, 1], true),
+            'string', 'int|string' => (string) $default,
+            default => null,
+        };
+    }
+
+    /** Start a generated or application-owned PHP source file.
+     * @param string $namespace Destination namespace.
+     * @param bool $generated Whether the file is replaceable generated output.
+     * @return string PHP header with an ownership marker when needed.
+     */
+    private function header(string $namespace, bool $generated = true): string
+    {
+        return "<?php\n\ndeclare(strict_types=1);\n\n".($generated ? '/** '.Files::MARKER."; edit Doctrine XML and rebuild. */\n\n" : '').'namespace '.$namespace.";\n\n";
+    }
+}

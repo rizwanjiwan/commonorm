@@ -1,0 +1,311 @@
+<?php
+
+declare(strict_types=1);
+
+namespace rizwanjiwan\commonorm\Import;
+
+use DOMDocument;
+use DOMElement;
+use InvalidArgumentException;
+use Psr\Log\LoggerInterface;
+use rizwanjiwan\commonorm\Configuration;
+use rizwanjiwan\commonorm\Generation\Files;
+use rizwanjiwan\commonorm\Mapping\Xml;
+use rizwanjiwan\commonorm\Types\TimestampType;
+
+/** Converts known Propel schema features into editable, XSD-valid Doctrine XML without loading Propel. */
+class PropelImporter
+{
+    private LoggerInterface $log;
+
+    /** Use the consuming application's logger for import summaries.
+     * @param Configuration $configuration Destination project configuration.
+     * @return void
+     */
+    public function __construct(Configuration $configuration) { $this->log = $configuration->logger; }
+
+    /** Import all tables after validating the complete input; never replay old migrations.
+     * @param string $path Existing Propel schema.xml.
+     * @param Configuration $configuration Destination for editable Doctrine mappings.
+     * @param array<string, string> $modelNames Optional table-name to PHP-model-name overrides.
+     * @return ImportResult Exact counts and the operator-facing migration assumption.
+     * @throws InvalidArgumentException If any schema feature cannot be preserved or a mapping already exists.
+     * @throws \RuntimeException If writing fails.
+     */
+    public function import(string $path, Configuration $configuration, array $modelNames = []): ImportResult
+    {
+        $source = Xml::load($path, false);
+        $database = $source->documentElement;
+        if ($database->localName !== 'database') {
+            throw new InvalidArgumentException('Expected a Propel database schema.');
+        }
+        $this->assertAttributes($database, ['name', 'defaultIdMethod', 'namespace', 'defaultPhpNamingMethod']);
+        if ($database->hasAttribute('defaultPhpNamingMethod') && $database->getAttribute('defaultPhpNamingMethod') !== 'underscore') {
+            throw new InvalidArgumentException('Unsupported defaultPhpNamingMethod; use explicit phpName attributes.');
+        }
+        $names = [];
+        $tables = Xml::children($database, 'table');
+        foreach (Xml::children($database) as $child) {
+            if ($child->localName !== 'table') {
+                throw new InvalidArgumentException('Unsupported Propel database element '.$child->localName.'.');
+            }
+        }
+        foreach ($tables as $table) {
+            $name = $modelNames[$table->getAttribute('name')] ?? $table->getAttribute('phpName');
+            if ($name === '') {
+                $name = str_replace(' ', '', ucwords(str_replace('_', ' ', $table->getAttribute('name'))));
+            }
+            if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) || in_array($name, $names, true)) {
+                throw new InvalidArgumentException('Invalid or duplicate model name '.$name.'.');
+            }
+            $names[$table->getAttribute('name')] = $name;
+        }
+        $outputs = [];
+        $columns = 0;
+        $enums = 0;
+        foreach ($tables as $table) {
+            $this->assertAttributes($table, ['name', 'idMethod', 'phpName']);
+            if ($table->hasAttribute('idMethod') && !in_array($table->getAttribute('idMethod'), ['native', 'none'], true)) {
+                throw new InvalidArgumentException('Unsupported Propel identifier method.');
+            }
+            $document = new DOMDocument('1.0', 'UTF-8');
+            $document->formatOutput = true;
+            $root = $document->createElementNS(Xml::XML_NAMESPACE, 'doctrine-mapping');
+            $document->appendChild($root);
+            $model = $names[$table->getAttribute('name')];
+            $class = $configuration->namespace.'\\entities\\'.$model;
+            $entity = $this->element($root, 'entity', ['name' => $class, 'table' => $table->getAttribute('name'), 'repository-class' => $configuration->namespace.'\\repositories\\'.$model.'Repository']);
+            $entityOptions = $this->element($entity, 'options');
+            $scalarNames = null;
+            $foreignColumns = [];
+            $primaryColumns = [];
+            foreach (Xml::children($table, 'column') as $column) {
+                if ($column->getAttribute('primaryKey') === 'true') {
+                    $primaryColumns[] = $column->getAttribute('name');
+                }
+            }
+            foreach (Xml::children($table, 'foreign-key') as $foreign) {
+                $this->assertAttributes($foreign, ['name', 'foreignTable', 'phpName', 'refPhpName', 'onDelete', 'onUpdate']);
+                $references = Xml::children($foreign, 'reference');
+                if (count($references) !== 1 || !isset($names[$foreign->getAttribute('foreignTable')])) {
+                    throw new InvalidArgumentException('Import requires single-column foreign keys to an imported table.');
+                }
+                $reference = $references[0];
+                $this->assertAttributes($reference, ['local', 'foreign']);
+                $local = $reference->getAttribute('local');
+                $foreignColumns[$local] = $foreign;
+            }
+            foreach (Xml::children($table, 'column') as $column) {
+                $this->assertAttributes($column, ['name', 'phpName', 'type', 'size', 'primaryKey', 'required', 'sqlType', 'autoIncrement', 'valueSet', 'default', 'defaultValue', 'scale', 'precision']);
+                $columns++;
+                $columnName = $column->getAttribute('name');
+                $property = lcfirst($column->getAttribute('phpName') ?: str_replace(' ', '', ucwords(str_replace('_', ' ', $columnName))));
+                $type = $this->columnType($column);
+                $isPrimary = in_array($columnName, $primaryColumns, true);
+                $nullable = $column->getAttribute('required') !== 'true' && !$isPrimary;
+                if (isset($foreignColumns[$columnName])) {
+                    $foreign = $foreignColumns[$columnName];
+                    $relationName = lcfirst($foreign->getAttribute('phpName') ?: $names[$foreign->getAttribute('foreignTable')]);
+                    if ($isPrimary) {
+                        $this->element($entity, 'id', ['name' => $relationName, 'association-key' => 'true']);
+                    }
+                    $relation = $this->element($entity, $isPrimary && count($primaryColumns) === 1 ? 'one-to-one' : 'many-to-one', ['field' => $relationName, 'target-entity' => $configuration->namespace.'\\entities\\'.$names[$foreign->getAttribute('foreignTable')]]);
+                    $reference = Xml::children($foreign, 'reference')[0];
+                    $join = $this->element($relation, 'join-column', ['name' => $columnName, 'referenced-column-name' => $reference->getAttribute('foreign'), 'nullable' => $nullable ? 'true' : 'false']);
+                    if ($foreign->hasAttribute('onDelete')) { $join->setAttribute('on-delete', $foreign->getAttribute('onDelete')); }
+                    if ($foreign->hasAttribute('name')) { $join->setAttribute('foreign-key-name', $foreign->getAttribute('name')); }
+                    if ($foreign->hasAttribute('onUpdate')) { throw new InvalidArgumentException('Doctrine XML import does not yet support foreign-key onUpdate.'); }
+                    $scalarNames ??= $this->element($entityOptions, 'option', ['name' => 'commonormScalarNames']);
+                    $this->option($scalarNames, $relationName, $property);
+                } else {
+                    $attributes = ['name' => $property, 'column' => $columnName, 'type' => $type];
+                    if (!$isPrimary) { $attributes['nullable'] = $nullable ? 'true' : 'false'; }
+                    if ($column->hasAttribute('size')) {
+                        $attributes[in_array($column->getAttribute('type'), ['DECIMAL', 'NUMERIC'], true) ? 'precision' : 'length'] = $column->getAttribute('size');
+                    }
+                    if ($column->getAttribute('type') === 'LONGVARCHAR') { $attributes['length'] = '65535'; }
+                    if ($column->getAttribute('type') === 'CLOB') { $attributes['length'] = '4294967295'; }
+                    foreach (['precision', 'scale'] as $attribute) {
+                        if ($column->hasAttribute($attribute)) { $attributes[$attribute] = $column->getAttribute($attribute); }
+                    }
+                    $field = $this->element($entity, $isPrimary ? 'id' : 'field', $attributes);
+                    if ($column->getAttribute('autoIncrement') === 'true' && count($primaryColumns) === 1) {
+                        $this->element($field, 'generator', ['strategy' => 'IDENTITY']);
+                    }
+                    $options = $this->element($field, 'options');
+                    if ($column->getAttribute('type') === 'CHAR') { $this->option($options, 'fixed', 'true'); }
+                    if (str_contains(strtolower($column->getAttribute('sqlType')), 'unsigned')) { $this->option($options, 'unsigned', 'true'); }
+                    if ($column->getAttribute('autoIncrement') === 'true' && count($primaryColumns) > 1) { $this->option($options, 'commonormGenerated', 'true'); }
+                    $labels = [];
+                    if ($column->getAttribute('type') === 'ENUM') {
+                        $enums++;
+                        $type = 'commonorm_enum_'.substr(hash('sha256', $class.'.'.$columnName), 0, 20);
+                        $field->setAttribute('type', $type);
+                        foreach (explode(',', $column->getAttribute('valueSet')) as $label) { $labels[] = trim($label); }
+                        $enumOptions = $this->element($options, 'option', ['name' => 'commonormEnumValues']);
+                        foreach ($labels as $ordinal => $label) { $this->option($enumOptions, (string) $ordinal, $label); }
+                    }
+                    if ($column->hasAttribute('default') || $column->hasAttribute('defaultValue')) {
+                        $default = $column->hasAttribute('default') ? $column->getAttribute('default') : $column->getAttribute('defaultValue');
+                        if ($column->getAttribute('type') === 'BOOLEAN') {
+                            $normalized = strtolower($default);
+                            if (!in_array($normalized, ['true', 'false', '1', '0'], true)) { throw new InvalidArgumentException('Unsupported boolean default '.$default.'.'); }
+                            $default = in_array($normalized, ['true', '1'], true) ? '1' : '0';
+                        }
+                        if ($labels !== []) {
+                            $ordinal = array_search($default, $labels, true);
+                            if ($ordinal === false) { throw new InvalidArgumentException('Unknown enum default '.$default.'.'); }
+                            $default = (string) $ordinal;
+                        }
+                        $this->option($options, 'default', $default);
+                    }
+                    if (!$options->hasChildNodes()) { $field->removeChild($options); }
+                }
+            }
+            foreach (Xml::children($table) as $child) {
+                if ($child->localName === 'index' || $child->localName === 'unique') {
+                    $this->assertAttributes($child, ['name']);
+                    $unique = $child->localName === 'unique';
+                    $containerName = $unique ? 'unique-constraints' : 'indexes';
+                    $containers = Xml::children($entity, $containerName);
+                    $container = $containers[0] ?? $this->element($entity, $containerName);
+                    $indexColumns = [];
+                    foreach (Xml::children($child, $unique ? 'unique-column' : 'index-column') as $indexColumn) {
+                        $this->assertAttributes($indexColumn, ['name']);
+                        $indexColumns[] = $indexColumn->getAttribute('name');
+                    }
+                    $index = $this->element($container, $unique ? 'unique-constraint' : 'index', ['name' => $child->getAttribute('name'), 'columns' => implode(',', $indexColumns)]);
+                    foreach (Xml::children($child, 'vendor') as $vendor) {
+                        foreach ($this->vendorParameters($vendor, ['Index_type']) as $value) {
+                            if ($value !== 'FULLTEXT' || $unique) { throw new InvalidArgumentException('Unsupported vendor index type '.$value.'.'); }
+                            $index->setAttribute('flags', 'fulltext');
+                        }
+                    }
+                } elseif ($child->localName === 'vendor') {
+                    foreach ($this->vendorParameters($child, ['Engine', 'Charset', 'Collate']) as $key => $value) {
+                        $this->option($entityOptions, match ($key) { 'Engine' => 'engine', 'Charset' => 'charset', 'Collate' => 'collation' }, $value);
+                    }
+                } elseif (!in_array($child->localName, ['column', 'foreign-key'], true)) {
+                    throw new InvalidArgumentException('Unsupported Propel table element '.$child->localName.'.');
+                }
+            }
+            $destination = $configuration->mappingDirectory.'/'.str_replace('\\', '.', $class).'.dcm.xml';
+            if (is_file($destination)) { throw new InvalidArgumentException('Refusing to replace editable mapping '.$destination.'.'); }
+            $outputs[$destination] = $document->saveXML();
+        }
+        foreach ($outputs as $destination => $contents) { Files::write($destination, $contents); }
+        $report = "# Propel import report\n\n".ImportResult::MIGRATION_NOTICE."\n\n"
+            .'Imported '.count($tables).' tables, '.$columns.' columns, and '.$enums." ordinal enums.\n\n"
+            ."## Model changes\n\n| Table | Previous Propel model | New concrete model |\n| --- | --- | --- |\n";
+        foreach ($tables as $table) {
+            $tableName = $table->getAttribute('name');
+            $report .= '| '.$tableName.' | '.$database->getAttribute('namespace').'\\'.$table->getAttribute('phpName').' | '.$configuration->namespace.'\\entities\\'.$names[$tableName]." |\n";
+        }
+        $report .= "\n## Application work for the developer or AI agent\n\n"
+            ."1. Run commonorm build. Edit concrete entities, queries, and repositories; generated bases are replaced on rebuild.\n"
+            ."2. Port domain methods, lifecycle hooks, timestamps, validation, logging, and side effects from handwritten Propel classes.\n"
+            ."3. Replace instance save/delete calls with typed repository calls. Replace TableMap enum values with entity constants.\n"
+            ."4. Replace inverse collection getters with explicit child queries filtered by an authorized owner. No inverse compatibility collections are generated.\n"
+            ."5. Move date formatting into templates, serializers, or controllers. Getters return immutable dates.\n"
+            ."6. Check views, workers, exports, authorization, relationship deletion order, and existing cleanup queues.\n"
+            ."7. Verify the imported physical schema before recording a Doctrine baseline. Keep the old migration history intact.\n"
+            ."8. Test the native implementation against independently expected data and retained legacy behavior before cutting callers over.\n";
+        Files::write($configuration->root.'/propel-import-report.md', $report);
+        $this->log->info('Imported '.count($tables).' Propel tables and '.$columns.' columns.');
+        return new ImportResult(count($tables), $columns, $enums);
+    }
+
+    /** Map a known Propel type without depending on its generator or runtime.
+     * @param DOMElement $column Source column.
+     * @return string DBAL type preserving the public scalar representation.
+     * @throws InvalidArgumentException If a type or SQL override has no supported translation.
+     */
+    private function columnType(DOMElement $column): string
+    {
+        $sql = strtolower($column->getAttribute('sqlType'));
+        if ($sql !== '' && !in_array($sql, ['int unsigned', 'bigint unsigned'], true)) {
+            throw new InvalidArgumentException('Unsupported Propel SQL type '.$sql.'.');
+        }
+        return match ($column->getAttribute('type')) {
+            'VARCHAR', 'CHAR' => 'string', 'INTEGER' => 'integer', 'BIGINT' => 'bigint',
+            'SMALLINT', 'ENUM' => 'smallint', 'TINYINT' => 'commonorm_tinyint',
+            'LONGVARCHAR', 'CLOB' => 'text', 'DOUBLE', 'REAL', 'FLOAT' => 'float',
+            'DECIMAL', 'NUMERIC' => 'decimal', 'BOOLEAN' => 'boolean',
+            'DATE' => 'date_immutable', 'TIME' => 'time_immutable',
+            'TIMESTAMP' => TimestampType::NAME, 'DATETIME' => 'datetime_immutable',
+            default => throw new InvalidArgumentException('Unsupported Propel type '.$column->getAttribute('type').'.'),
+        };
+    }
+
+    /** Reject unhandled attributes and nested elements instead of losing source schema behavior.
+     * @param DOMElement $element Source schema element.
+     * @param list<string> $allowed Attributes translated by this importer.
+     * @return void
+     * @throws InvalidArgumentException If an unknown source attribute is present.
+     */
+    private function assertAttributes(DOMElement $element, array $allowed): void
+    {
+        foreach ($element->attributes as $attribute) {
+            if (!in_array($attribute->name, $allowed, true)) {
+                throw new InvalidArgumentException('Unsupported Propel '.$element->localName.' attribute '.$attribute->name.'.');
+            }
+        }
+        $children = match ($element->localName) {
+            'database' => ['table'], 'table' => ['column', 'foreign-key', 'index', 'unique', 'vendor'],
+            'foreign-key' => ['reference'], 'index' => ['index-column', 'vendor'],
+            'unique' => ['unique-column', 'vendor'], 'vendor' => ['parameter'],
+            default => [],
+        };
+        foreach (Xml::children($element) as $child) {
+            if (!in_array($child->localName, $children, true)) {
+                throw new InvalidArgumentException('Unsupported Propel '.$element->localName.' child '.$child->localName.'.');
+            }
+        }
+    }
+
+    /** Read only supported MySQL vendor parameters.
+     * @param DOMElement $vendor Vendor element.
+     * @param list<string> $allowed Supported parameter names.
+     * @return array<string, string> Vendor parameter map.
+     * @throws InvalidArgumentException If the vendor or a parameter is unsupported.
+     */
+    private function vendorParameters(DOMElement $vendor, array $allowed): array
+    {
+        $this->assertAttributes($vendor, ['type']);
+        if ($vendor->getAttribute('type') !== 'mysql') { throw new InvalidArgumentException('Unsupported Propel vendor.'); }
+        $parameters = [];
+        foreach (Xml::children($vendor) as $parameter) {
+            $this->assertAttributes($parameter, ['name', 'value']);
+            $name = $parameter->getAttribute('name');
+            if ($parameter->localName !== 'parameter' || !in_array($name, $allowed, true)) { throw new InvalidArgumentException('Unsupported Propel vendor parameter '.$name.'.'); }
+            $parameters[$name] = $parameter->getAttribute('value');
+        }
+        return $parameters;
+    }
+
+    /** Append a namespaced standard Doctrine element.
+     * @param DOMElement $parent Destination parent.
+     * @param string $name Standard local element name.
+     * @param array<string, string> $attributes XML attribute payload.
+     * @return DOMElement Newly appended element.
+     */
+    private function element(DOMElement $parent, string $name, array $attributes = []): DOMElement
+    {
+        $element = $parent->ownerDocument->createElementNS(Xml::XML_NAMESPACE, $name);
+        foreach ($attributes as $key => $value) { $element->setAttribute($key, $value); }
+        $parent->appendChild($element);
+        return $element;
+    }
+
+    /** Append one scalar Doctrine option with safe XML text escaping.
+     * @param DOMElement $parent Options parent.
+     * @param string $name Option name.
+     * @param string $value Exact scalar value.
+     * @return void
+     */
+    private function option(DOMElement $parent, string $name, string $value): void
+    {
+        $option = $this->element($parent, 'option', ['name' => $name]);
+        $option->appendChild($parent->ownerDocument->createTextNode($value));
+    }
+}

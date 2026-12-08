@@ -1,0 +1,97 @@
+# Architecture
+
+Commonorm owns code generation and a typed query/persistence API. Doctrine owns ORM metadata, SQL/query execution, the identity map, repository caching, migration ordering/history, and fixture execution. Symfony Console owns CLI parsing and presentation. Commonpub owns shared application configuration, logging, and temporary-directory settings.
+
+```mermaid
+flowchart TD
+    Propel[Existing Propel schema] --> Import[Propel importer]
+    Import --> XML[Editable standard Doctrine XML]
+    XML --> Build[Commonorm build]
+    Build --> Bases[Generated entity/query/repository bases]
+    Build --> Glue[Generated enums, types, factory bootstrap]
+    Bases --> Concrete[Application concrete classes]
+    XML --> Driver[Doctrine XML driver]
+    Driver --> ORM[Doctrine ORM]
+    ORM --> Schema[Shared physical schema provider]
+    Schema --> MySQL[MySQL definitions]
+    Schema --> SQLite[Explicit SQLite adaptations]
+    Schema --> Migrations[Native Doctrine Migrations]
+    CLI[Symfony Console application] --> Build
+    CLI --> Migrations
+    CLI --> Fixtures[Doctrine Data Fixtures]
+    CLI --> ORM
+```
+
+## Package structure
+
+| Directory | Responsibility |
+| --- | --- |
+| `src/Mapping` | Standard XML validation and typed generation definitions before classes exist |
+| `src/Generation` | Explicit PHP emission, ownership checks, atomic writes, and freshness checking |
+| `src/Import` | Known Propel schema translation and application migration report |
+| `src/Query` | Incremental bound expressions, grouping, cloning, execution, and typed pages |
+| `src/Runtime` | Project bootstrap, request/job scope, factory, and managed-table filtering |
+| `src/Types` | Immutable timestamps and unchanged ordinal enum representations |
+| `src/Platform` | Explicit MySQL/SQLite schema preparation contract |
+| `src/Migration` | Shared physical schema, native diff integration, PHP data-migration execution |
+| `src/Console` | Symfony commands and registration of native Doctrine commands |
+| `resources` | Editable configuration/fixture/migration scaffolds |
+| `tests` | Independent schema expectations and real generated-code/database/CLI execution |
+
+## One editable mapping source
+
+Each standard XML entity describes its complete fields/owning associations and registers its concrete repository. The generated base contains inherited protected properties. Doctrine maps those properties through the concrete entity's XML. This keeps the input directly usable by Doctrine without asking users to edit generated XML or maintain matching PHP attributes.
+
+Code generation cannot require PHP classes to already exist: that would make the first build impossible. `MappingReader` validates XML with Doctrine's installed XSD and extracts typed `Model`, `Field`, and `Association` definitions for emission. Runtime mappings are still loaded by the upstream XML driver. Unsupported generation capabilities fail explicitly.
+
+Shared runtime implementations are maintained in the package. Generated per-project classes expose explicit method signatures and native return types where possible, with PHPDoc generics for model lists/pages. Public enum values remain named entity constants; comparison and ordering are closed PHP enums.
+
+## Safe regeneration
+
+The complete mapping graph is rendered before files are replaced. Relationships, generated PHP syntax, and base ownership are checked before the first write. Each write uses a temporary file and rename. A build interrupted between files can be rerun; it is not a multi-file transactional filesystem operation.
+
+Generated files are replaceable only when their marker identifies them as package-owned. Concrete classes are never replaced. `build --check` does not write. Renaming/removing a model requires deliberate cleanup of its old files/callers; no application-source deletion is inferred from a missing mapping.
+
+## Query and manager behavior
+
+Every named filter immediately adds a parameter-bound Doctrine expression. Domain searches can group named filters with replaceable OR groups. Each query owns its builder and parameter counter. Clones own separate builders, parameters, and group expressions. Pagination/count/find-one work on clones, preserving later exports.
+
+Ordinary filters and different named groups combine with AND; conditions inside one group combine with OR. Starting the same group name replaces its predicates and bindings. An empty completed group contributes no predicate. Groups cannot nest, and execution/cloning requires all groups to be closed. This supplies `A AND (B OR C)` composition, not a general nested condition tree.
+
+Concrete query methods can add developer-owned comparable DQL expressions through the inherited `addFilter()` boundary. Direct Doctrine builder WHERE edits are not tracked there: a subsequent generated filter or completed group rebuilds WHERE and can discard those edits. Complex separately owned DQL and native SQL belong in concrete repositories using the existing manager/connection. Native SQL has explicit result mapping and managed-state considerations; there is no general raw SQL condition API on generated queries. See the [query guide](QUERIES.md) for supported patterns and limits.
+
+Generated repositories extend the shared repository and return concrete queries. Doctrine supplies and caches the repository instances; there is no parallel repository cache. Common save/remove operations check the mapped model before flushing. A normal flush writes the manager's pending unit of work, including other managed changes.
+
+`Project` reads commonpub lazily through `Configuration::fromCommonConfig()`. This is the boundary between commonpub's string settings and typed package settings. It respects previously initialized application state. Explicit `Configuration` construction and logger injection avoid global initialization for tests and embedding. There is no second runtime configuration parser or generated PHP configuration loader.
+
+CLI list/help/init do not initialize an application logger or database. Init inspects existing key names only to append missing defaults; commonpub parses their runtime values. Build needs configuration and uses the application logger, but does not open the ORM database. An application's optional commonpub database logger can have its own connection behavior.
+
+Runtime factory setup uses PHP 8.5 native lazy objects. `ENV=dev` or `test` selects Symfony's in-memory metadata cache. Other environments use its PHP-file cache under commonpub's temporary directory, with cache namespaces incorporating the project and mapping hashes. The generated concrete factory is honored by project bootstrap and data migrations. Explicit connections retain their existing owner.
+
+## Physical schema and platform extension
+
+`Migration\SchemaProvider` starts with Doctrine's own `SchemaTool` representation. It preserves exceptional physical details that cannot be expressed as ORM-generated identifiers, then applies one registered platform implementation. Ordinal enum DDL uses physical integer declarations/defaults while runtime conversion returns public labels.
+
+MySQL leaves its original physical definitions intact. SQLite qualifies index names, substitutes ordinary indexes for FULLTEXT with a notice, and requires explicit values for generated composite-key components. Mapping source files are never rewritten by these adaptations.
+
+`PlatformInterface` declares `supports(AbstractPlatform)` and `prepareSchema(Schema)`. To add a future platform, implement that contract, cover its native SQL/introspection behavior, and pass it in an explicit `SchemaProvider` implementation list. The same provider can be supplied to `Console\Application::create($root, $project, $provider)`. No PostgreSQL implementation or extra platform switch has been added.
+
+Doctrine already supplies the connection/platform SQL abstractions. A future implementation should use those facilities and keep additional type/declaration behavior beside its platform. It should not add a second query engine or scatter driver-name tests across generated models.
+
+## Native CLI integration
+
+`Console\Application` registers Doctrine ORM and Migrations command classes into a normal Symfony Console application. Create/update/validate commands extend their ORM counterparts because they must consume the same physical schema as migration diffs. Native options and command names remain familiar.
+
+The migration diff generator extends Doctrine's implementation only to apply a temporary exclusion for the migration-history table while retaining the configured table-ownership and optional regex filters. The original filter is restored afterwards so metadata storage can still inspect its own table. A named lazy factory integrates this with Doctrine's dependency factory without anonymous callbacks or eager bootstrap.
+
+## PHP data migrations
+
+Doctrine calls migration hooks even during dry runs. Therefore an arbitrary ORM write inside an ordinary migration hook is unsafe as a preview implementation.
+
+`DataMigration` declares a required typed `migrateUp()` method and final execution boundaries. A Doctrine version-executing listener provides a fresh manager on the runner's connection and the actual dry-run flag. During a preview, the PHP data operation is skipped. During real execution, it shares the runner's transaction and version history. Failure propagates without recording the version. Schema changes remain separate SQL versions because MySQL DDL commits implicitly.
+
+## Independent verification
+
+The retained Propel schema is a structural fixture, not a production dependency. Tests compare its independently parsed definitions with generated model/mapping behavior and real database introspection. They also exercise bound comparisons, enum ordinals, timestamps, repository type rejection, cloning, pagination, named search replacement, CLI bootstrap, fixtures, SQL migration round trips, PHP dry runs, and transactional failures.
+
+MySQL tests create/drop uniquely owned databases only. Package tests use independent schema fixtures and require no consuming application's runtime or database. Application-level behavior must still be validated by the consuming project's own migration tests.

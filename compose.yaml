@@ -1,0 +1,25 @@
+services:
+  php:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      COMMONORM_MYSQL_TESTS: "1"
+      COMMONORM_MYSQL_HOST: mysql
+      COMMONORM_MYSQL_PORT: "3306"
+      COMMONORM_MYSQL_USER: root
+      COMMONORM_MYSQL_PASSWORD: commonorm-test
+    depends_on:
+      mysql:
+        condition: service_healthy
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: commonorm-test
+      MYSQL_ROOT_HOST: "%"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

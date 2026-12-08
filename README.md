@@ -1,0 +1,191 @@
+# commonorm
+
+Generate a Propel-style PHP API backed by Doctrine ORM. Keep explicit getters, setters, filters, ordering methods, constants, and base/concrete class pairs. Use **standard Doctrine XML** as the editable mapping source.
+
+Requires **PHP 8.5+**. Implements **MySQL and SQLite**. The package is currently a local development package; it has not been published to Packagist.
+
+## Install in a consuming project
+
+Until the package is published, add a Composer path repository pointing to your checkout. Commonpub's current code is on `main`; its older `3.0.4` tag does not contain the current implementation. Declare its VCS repository and development version in the consuming project's root Composer file:
+
+```sh
+composer config repositories.commonpub vcs https://github.com/rizwanjiwan/commonpub.git
+composer config repositories.commonorm path ../commonorm
+composer require 'rizwanjiwan/commonpub:dev-main' 'rizwanjiwan/commonorm:@dev'
+vendor/bin/commonorm init --namespace='App\Database'
+```
+
+Run these commands from your application's root. `init` creates a shared commonpub `config` file, a safe `config.example`, and the source/mapping/migration/fixture directories. It appends missing settings to an existing config while preserving its original bytes and values. Keep `config`, `logs/`, `tmp/`, and `var/` out of Git; commit `config.example` with safe values. Composer repositories and development-version permissions do not propagate from library dependencies, so both root declarations above are required. Keep the consuming project's lock file.
+
+The new-project default uses SQLite at `var/database.sqlite`. For MySQL, edit the same commonpub file:
+
+```ini
+DB_DRIVER=pdo_mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=application
+DB_LOGIN=application_user
+DB_PASSWORD=local_secret
+```
+
+Values are literal strings without quotes. Commonpub owns configuration loading, application logging, and the temporary-directory setting. `CONFIG_ENV=true` enables environment-only configuration when the file is absent; a present file wins. See the [configuration guide](docs/CONFIGURATION.md) for all settings, path rules, logging, caching, and existing-project upgrades.
+
+## Start a new model
+
+```sh
+vendor/bin/commonorm model:create User --table=users
+```
+
+Edit `schema/App.Database.entities.User.dcm.xml`. The file uses Doctrine's own XML namespace and is validated against the XSD shipped with your installed Doctrine ORM:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping">
+  <entity name="App\Database\entities\User"
+          table="users"
+          repository-class="App\Database\repositories\UserRepository">
+    <id name="id" column="id" type="integer">
+      <generator strategy="IDENTITY"/>
+    </id>
+    <field name="name" column="name" type="string" length="120" nullable="false"/>
+    <field name="email" column="email" type="string" length="254" nullable="false"/>
+  </entity>
+</doctrine-mapping>
+```
+
+Then generate the PHP API:
+
+```sh
+vendor/bin/commonorm build
+vendor/bin/commonorm build --check
+```
+
+`--check` writes nothing and exits with a failure code if output is missing or stale. Generation does not open a database. It validates the whole mapping catalog, relationships, PHP syntax, and existing base-file ownership before writing generated files.
+
+## Generated and editable files
+
+| Location under `src/Database` | Ownership |
+| --- | --- |
+| `entities/base/UserBase.php` | Generated fields, accessors, column/enum constants, typed repository lookup |
+| `entities/User.php` | Created once; application/domain behavior |
+| `query/base/UserQueryBase.php` | Generated named filters, ordering, relationship joins |
+| `query/UserQuery.php` | Created once; application searches composed from base methods |
+| `repositories/base/UserRepositoryBase.php` | Generated concrete query entry point and supported key handling |
+| `repositories/UserRepository.php` | Created once; application persistence operations |
+| `Comparison.php`, `SortDirection.php` | Generated project enums |
+| `types/TypeRegistry.php` | Generated schema-owned enum registrations |
+| `EntityManagerFactoryBase.php` | Generated bootstrap base extending the shared package implementation |
+| `EntityManagerFactory.php` | Created once; application bootstrap customization |
+
+Runtime implementations stay in the installed package. Project classes contain the explicit model API and generated registrations. Rebuilding replaces marked generated files and preserves all concrete classes. Existing unmarked files at generated destinations are rejected. Renaming/removing models also requires reviewing old concrete classes and removing obsolete generated files; the generator does not delete application files.
+
+Mapped properties live on non-abstract generated bases. Standard XML maps the **concrete entity** and its inherited properties. There is no second generated XML source or duplicated attribute mapping.
+
+## Application bootstrap and queries
+
+```php
+use App\Database\Comparison;
+use App\Database\SortDirection;
+use App\Database\entities\User;
+use App\Database\query\UserQuery;
+use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\Scope;
+
+require __DIR__.'/vendor/autoload.php';
+$project = new Project(__DIR__);
+$manager = $project->getDefaultManager();
+
+$user = (new User())->setName('Ada')->setEmail('ada@example.test');
+User::getRepository($manager)->save($user);
+
+$page = UserQuery::create($manager)
+    ->filterByName('%Ada%', Comparison::LIKE)
+    ->orderById(SortDirection::DESC)
+    ->paginate(1, 25);
+
+foreach ($page->getResults() as $result) {
+    echo $result->getName();
+}
+
+Scope::reset();
+```
+
+`Project` registers the configured source namespace with Composer's existing loader. Also add the matching PSR-4 entry to your application's `composer.json` for IDE discovery and direct model access before bootstrap. With the defaults, `"App\\": "src/"` covers `App\Database`.
+
+`Project::getDefaultManager()` binds one scope. Explicit manager arguments remain useful in tests, transactions, and workers. `createManager($ownedConnection)` creates a fresh manager without replacing the caller-owned connection; bind it with `Scope::useManager()` at the next request/job boundary. `Scope::reset()` releases the static reference and does not close a caller-owned connection. Discard a closed manager after a failed flush; writes are never retried automatically.
+
+Queries build Doctrine expressions as methods are chained. Available comparisons are equality/inequality, greater/less comparisons, `LIKE`, `NOT_LIKE`, `IN`, `NOT_IN`, `ISNULL`, and `ISNOTNULL`. Empty `IN` matches no rows; empty `NOT_IN` adds a true condition. Bindings are parameterized. Scalar/list mismatches are rejected. `findOne()`, `count()`, and `paginate()` do not leave limits on the original query. Pages contain typed results, total count, current page, and last page.
+
+Chained filters combine with AND. Concrete query methods can combine generated filters in protected named OR groups, expressing searches such as `active AND (name matches OR email matches)`. Groups are replaceable and cannot nest. Specialized DQL comparisons can use protected `addFilter()`; native SQL belongs in a concrete repository using its existing manager connection. There is no general `whereSql()` or nested-condition API. Direct builder WHERE changes can be discarded by later generated filters.
+
+Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composition, all comparisons, custom DQL/SQL, joins, ordering, result methods, pagination, limits, and cloning.
+
+Repository instances come from Doctrine's existing repository cache. Entities do not carry a manager and have no instance `save()` or `delete()`. A repository flush also flushes other pending changes in that manager's unit of work, following normal Doctrine behavior.
+
+## One CLI
+
+Run `vendor/bin/commonorm list` or add `--help` to any command. This is Symfony Console containing native Doctrine commands plus package commands:
+
+| Command | Purpose |
+| --- | --- |
+| `init` | Create/complete shared commonpub configuration without overwriting existing values |
+| `model:create User` | Start an editable standard XML mapping |
+| `build [--check]` | Generate/check the typed PHP API |
+| `propel:import schema.xml` | Import known Propel schema features without loading Propel |
+| `propel:baseline 'Namespace\Version...'` | Compare the existing schema and record a reviewed initial version |
+| `orm:info`, `orm:mapping:describe` | Native Doctrine mapping inspection |
+| `orm:validate-schema` | Native mapping validation plus the shared physical schema comparison |
+| `orm:schema-tool:create [--dump-sql]` | Create a new database's mapped tables |
+| `orm:schema-tool:update --dump-sql` | Preview changes to mapped tables |
+| `migrations:diff` | Native SQL migration generation using the common schema provider |
+| `migrations:generate` | Native blank SQL migration scaffold |
+| `migrations:generate-data` | PHP data migration scaffold with dry-run protection |
+| `migrations:migrate [--dry-run]` | Native ordered migration execution and version history |
+| `fixtures:create ExampleFixture` | Standard Doctrine fixture scaffold |
+| `fixtures:load [--purge]` | Native dependency-ordered fixture execution; append by default |
+
+ORM schema create/update/validate extend Doctrine's commands to use the same schema as migration diffs. Other Doctrine commands remain upstream implementations. Unmapped tables and retained Propel migration history are excluded from managed-table diffs. Diff generation also protects Doctrine's own history table.
+
+## Schema and data migrations
+
+For a new database, review and apply the generated initial migration:
+
+```sh
+vendor/bin/commonorm migrations:diff --from-empty-schema
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+```
+
+For subsequent changes, edit XML, run `build`, generate `migrations:diff`, review its SQL, and execute it. Use migrations for deployed databases; schema-tool creation is useful for disposable test databases.
+
+For PHP data changes, generate `migrations:generate-data` and implement its typed `migrateUp(EntityManagerInterface $manager)` method. These versions share Doctrine's connection, transaction, ordering, and history. Their PHP write method is skipped during dry runs. A failed transactional data change rolls back without recording its version. Separate SQL schema changes from subsequent PHP data changes. See [migration instructions](docs/MIGRATING-FROM-PROPEL.md).
+
+## Database behavior and current scope
+
+MySQL preserves unsigned types, original column lengths/defaults, table engine/charset/collation, named indexes, FULLTEXT indexes, ordinary/string/derived/composite keys, and original ordinal enum storage. The full example schema is retained as a test fixture: **60 tables, 548 columns, 72 enum columns, 51 foreign keys, 123 explicit indexes, and 3 unique constraints**.
+
+SQLite qualifies index names because they must be unique across its database. A MySQL FULLTEXT index becomes an ordinary SQLite index, with a reported notice. SQLite cannot auto-increment one component of a composite primary key: assign that identifier explicitly in SQLite fixtures. SQLite also cannot reproduce MySQL unsigned ranges or collation behavior. MySQL tests cover the native definitions.
+
+The initial generator supports scalar fields and owning single-column many-to-one/one-to-one relationships, including derived identifiers. It rejects generation of inverse/to-many relationships, entity inheritance, embeddables, native PHP enum classes, composite foreign keys, and unsupported field types. There is no claim to implement every Doctrine or Propel feature. The importer rejects unknown Propel elements/attributes rather than silently discarding them. See [schema details](docs/SCHEMA.md).
+
+SQL migrations target the selected database platform. A MySQL SQL migration is not automatically a SQLite migration. Platform-specific schema handling has an explicit extension contract; PostgreSQL support has not been implemented.
+
+## Develop and verify this package
+
+```sh
+composer install
+composer test -- --exclude-group mysql
+```
+
+To run the complete suite with an isolated MySQL service and PHP 8.5:
+
+```sh
+docker compose run --build --rm php
+docker compose down
+```
+
+MySQL tests create/drop only uniquely named `commonorm_test_...` databases. They require explicit `COMMONORM_MYSQL_TESTS=1` and test connection variables. Tests own their schemas and data; no application runtime or database is required. The Composer lock file makes package-development dependencies reproducible.
+
+Read [configuration](docs/CONFIGURATION.md), [queries](docs/QUERIES.md), [architecture](docs/ARCHITECTURE.md), [standard XML examples](docs/SCHEMA.md), [Propel migration steps](docs/MIGRATING-FROM-PROPEL.md), and the reusable [AI integration guide](docs/AI-INTEGRATION.md).
+
+The package currently uses a proprietary license designation. No public distribution license has been assigned.

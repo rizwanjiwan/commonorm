@@ -1,0 +1,9 @@
+/vendor/
+/.phpunit.cache/
+/.commonorm/
+/var/
+/config
+/logs/
+/tmp/
+/.env
+.DS_Store

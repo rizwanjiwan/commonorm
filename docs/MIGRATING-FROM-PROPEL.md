@@ -1,0 +1,178 @@
+# Migrate a Propel project to commonorm
+
+This guide starts with an application that still uses Propel. Install the reusable package and generate the new model API from the application's schema; no preexisting handwritten Doctrine implementation is required.
+
+## 1. Establish the starting point
+
+**All existing Propel migrations must already be successfully applied to the database.** Commonorm starts from that point forward. The importer prints this assumption and includes it in `propel-import-report.md`. It does not inspect or replay Propel migration classes.
+
+Keep the old schema, migration files, migration bookkeeping, and handwritten models available for reference. Take the normal backup used for a database migration. Run the application's existing tests before changing its persistence code. Work against an owned development/test database while validating the import.
+
+## 2. Install and import structure
+
+Install the local Composer package as described in the root README, then:
+
+```sh
+vendor/bin/commonorm init --namespace='App\Database'
+vendor/bin/commonorm propel:import generated/schema.xml
+vendor/bin/commonorm build
+vendor/bin/commonorm build --check
+```
+
+`init` integrates with the application's shared commonpub `config`: it preserves existing credentials and appends missing commonorm settings. Use `DB_LOGIN` for the database username. Editable mappings default to `schema/`. If the application already initializes commonpub, keep that initialization authoritative. Review the [configuration guide](CONFIGURATION.md) before changing an existing bootstrap or logging setup.
+
+To change a model name while preserving its table:
+
+```sh
+vendor/bin/commonorm propel:import generated/schema.xml \
+  --rename=activity_stream:Activity
+```
+
+The importer preserves the source `phpName` values unless overridden. It writes **editable standard Doctrine XML**, then `build` supplies the replaceable PHP bases and creates concrete classes once. The import report maps old classes to new classes and lists application work still needed. It is a migration aid, not an automatic rewrite of application behavior.
+
+Imported features include all types, defaults, nullable/required fields, explicit names, keys, relationships, indexes, and MySQL vendor settings found in the example schema. Enum label order stays unchanged. `default` and `defaultValue` are both recognized. Unknown source features fail rather than being silently omitted. Inspect any rejection before extending the importer.
+
+## 3. Verify the existing database before baselining
+
+Configure commonorm against the development copy of the existing database. Inspect mappings and structural differences:
+
+```sh
+vendor/bin/commonorm orm:info
+vendor/bin/commonorm orm:validate-schema -v
+vendor/bin/commonorm orm:schema-tool:update --dump-sql
+```
+
+These inspection commands should establish that the imported target matches the existing mapped tables. **Do not apply a suggested change merely to make the import appear successful.** A difference may reveal importer limitations, unapplied old migrations, or database drift. Explain and resolve it first.
+
+Unmapped tables and the old Propel migration history are outside managed-table diffs. Their presence does not authorize removing them. The initial generated model API deliberately has no inverse collection compatibility layer.
+
+## 4. Create and record the initial Doctrine baseline
+
+Generate a complete initial migration from the reviewed target definition:
+
+```sh
+vendor/bin/commonorm migrations:diff --from-empty-schema
+```
+
+Review that migration. It is useful for creating this schema in a **new empty database**. On the existing fully migrated database, record the initial version without executing its CREATE TABLE statements:
+
+```sh
+vendor/bin/commonorm propel:baseline 'App\Database\migrations\VersionYYYYMMDDHHMMSS'
+```
+
+Use the actual class printed by Doctrine. `propel:baseline` requires the class to exist, checks that mapped tables match the imported definition, prints the all-Propel-migrations-applied assumption, and delegates the version write to Doctrine's own version command. If the schemas differ, it prints the SQL differences and refuses to mark the version. It never executes those differences or old Propel migrations.
+
+For a genuinely new empty database, execute the initial migration normally instead:
+
+```sh
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+```
+
+Review the inverse migration too. Dropping a table is a structural inverse, not a way to recover its data.
+
+## 5. Port handwritten behavior
+
+Generated bases supply mechanical data access. Port domain behavior into concrete entities, concrete queries, and concrete repositories. Controllers continue to translate frontend request/response DTOs.
+
+| Previous caller | New caller |
+| --- | --- |
+| `$user->save()` | `User::getRepository($manager)->save($user)` |
+| `$user->delete()` | `User::getRepository($manager)->remove($user)` |
+| `UserTableMap::COL_IS_DELETED_FALSE` | `User::IS_DELETED_FALSE` |
+| `Criteria::GREATER_EQUAL` | Generated project `Comparison::GREATER_EQUAL` |
+| `Criteria::DESC` | Generated project `SortDirection::DESC` |
+| `getCreated('Y-m-d')` | `getCreated()?->format('Y-m-d')` at the presentation boundary |
+| `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
+
+Named filters and sort methods remain familiar:
+
+```php
+use App\Database\Comparison;
+use App\Database\SortDirection;
+use App\Database\entities\User;
+use App\Database\query\UserQuery;
+
+$users = UserQuery::create($manager)
+    ->filterByIsDeleted(User::IS_DELETED_FALSE)
+    ->filterByCreated($cutoff, Comparison::GREATER_EQUAL)
+    ->orderByLastName(SortDirection::ASC)
+    ->orderById()
+    ->find();
+```
+
+Port save/delete hooks, validation, timestamp assignment, side effects, exports, workers, and cleanup order explicitly. Inspect executable templates as well as PHP controllers. Parent-template imports may not apply to separately compiled child templates. An entity reference is not an authorization check. Keep existing ownership checks and deletion constraints.
+
+Use the [query guide](QUERIES.md) when porting searches. Chained filters combine with AND; protected named OR groups support `A AND (B OR C)` and replacement of a domain search. General nested groups and Propel's `_or()`/`condition()`/`combine()` methods are not implemented. Keep search methods in concrete query classes and complex DQL/native SQL in named concrete repository methods. Direct builder WHERE changes can be lost when later generated filters rebuild the condition. Follow the guide's supported custom-expression and parameter-binding examples.
+
+Commonorm does not generate a backend switch, dual writes, ActiveRecord instance persistence, or frontend compatibility DTOs. Retained Propel classes can support independent test comparisons while callers migrate component by component.
+
+## 6. Generate future schema and PHP data migrations
+
+Edit XML, rebuild, and generate a reviewed SQL migration:
+
+```sh
+vendor/bin/commonorm build
+vendor/bin/commonorm migrations:diff
+```
+
+Mapped-table column/index changes participate in diffs. Removing an entire XML mapping makes that table unmanaged, so it is deliberately protected from automatic DROP TABLE generation. To remove a table, write an explicit reviewed SQL migration and update its application callers/mapping together. Do not use the ownership filter as an implicit deletion instruction.
+
+For a PHP data update after the required schema change:
+
+```sh
+vendor/bin/commonorm migrations:generate-data
+```
+
+Implement its protected `migrateUp()` using the supplied manager and generated model API:
+
+```php
+/** Populate the new classification on existing users.
+ * @param EntityManagerInterface $manager Runner-owned manager sharing its transaction.
+ * @return void
+ * @throws \Exception If a query or write fails.
+ */
+protected function migrateUp(EntityManagerInterface $manager): void
+{
+    $repository = User::getRepository($manager);
+    foreach ($repository->query()->filterByClassification(null)->find() as $user) {
+        $user->setClassification(User::CLASSIFICATION_EXISTING);
+        $repository->save($user);
+    }
+}
+```
+
+This illustrates a column you have already added to that application's XML. Select predicates that preserve already processed data if a migration must be retried. For large datasets, design batching deliberately rather than loading an unbounded result set.
+
+The package's `DataMigration` final `up()`/`down()` boundaries receive the actual dry-run flag from Doctrine's execution event. They skip PHP write methods during dry runs. Each data version gets a fresh manager on the runner's existing connection, so ORM writes participate in its transaction. An uncaught failure prevents recording the version. A failed transactional write rolls back. There is no automatic write retry.
+
+Keep data operations in this dedicated data-migration class. Arbitrary PHP writes in ordinary Doctrine `up()`, `preUp()`, or `postUp()` methods do **not** gain dry-run protection: Doctrine calls those methods during previews too. The generated data scaffold fails until implemented, and rollback is explicitly irreversible unless the author supplies `migrateDown()`.
+
+MySQL DDL implicitly commits. SQL migration scaffolds therefore disable the transactional flag for MySQL. Keep schema changes and later transactional PHP data changes in separate ordered versions. SQL output is specific to the selected database platform.
+
+## 7. Replace fixture/schema tooling
+
+```sh
+vendor/bin/commonorm fixtures:create ExampleFixture
+```
+
+Implement the standard Doctrine `FixtureInterface::load(ObjectManager $manager)` method with concrete models and named setters. Doctrine's `DependentFixtureInterface` and fixture references can express dependencies.
+
+```sh
+vendor/bin/commonorm fixtures:load
+vendor/bin/commonorm fixtures:load --purge
+```
+
+The first appends. The second explicitly removes mapped table data before loading fixtures. For independently expected migration tests, retain a trusted legacy schema snapshot or expected SQL/data cases rather than generating every expected result from the same new mapping being tested.
+
+## 8. Validate the application's cutover
+
+1. Test generated column methods, stored ordinals, defaults, immutable dates, identifiers, and relationships.
+2. Compare affected queries against independently expected rows and retained Propel behavior where useful.
+3. Test populated and empty views, authorization, related-record isolation, exports, background jobs, deletion order, and file/document cleanup.
+4. Confirm pagination leaves exports unlimited and joins avoid one extra query per result row.
+5. Start a fresh manager at each request/job boundary. Preserve caller-owned transactions for inline operations.
+6. Run the application's complete required suites and its actual database integration checks.
+7. Remove Propel runtime/tooling dependencies only after the application's callers and fixture/schema setup no longer need them. Keep historical migration records available.
+
+The package's own tests establish its generator/runtime behavior. They do not establish that a consuming application's controllers, templates, domain hooks, or deployment have been migrated correctly.
