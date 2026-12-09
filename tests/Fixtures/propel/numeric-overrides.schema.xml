@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<database name="default" namespace="Example\Legacy">
+  <vendor type="mysql">
+    <parameter name="Engine" value="InnoDB"/>
+    <parameter name="Charset" value="utf8mb4"/>
+    <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+  </vendor>
+  <!-- Physical integer declarations deliberately differ from the logical Propel types. -->
+  <table name="numeric_records" phpName="NumericRecord" idMethod="native">
+    <column name="id" type="BIGINT" sqlType="int unsigned" primaryKey="true" autoIncrement="true" required="true"/>
+    <column name="external_id" type="integer" sqlType="bigint(20) unsigned"/>
+    <column name="signed_count" type="BIGINT" sqlType="int(11)" required="true" default="-2"/>
+    <!-- Casing must not change label order, zero/nonzero defaults, or SQL nullability. -->
+    <column name="state" type="enum" valueSet="Draft, Submitted, Archived" required="true" default="Submitted"/>
+    <column name="initial_state" type="eNuM" valueSet="Draft, Submitted, Archived" required="true" defaultValue="Draft"/>
+    <column name="optional_state" type="enum" valueSet="Draft, Submitted, Archived"/>
+    <column name="optional_default" type="enum" valueSet="Draft, Submitted, Archived" defaultValue="Archived"/>
+  </table>
+  <table name="numeric_references" phpName="NumericReference" idMethod="native">
+    <column name="id" type="INTEGER" sqlType="bigint(20) unsigned" primaryKey="true" autoIncrement="true" required="true"/>
+    <column name="record_id" type="INTEGER" sqlType="int unsigned" required="true"/>
+    <foreign-key foreignTable="numeric_records" phpName="Record">
+      <reference local="record_id" foreign="id"/>
+    </foreign-key>
+  </table>
+</database>

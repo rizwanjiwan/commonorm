@@ -22,6 +22,10 @@ class PropelImporter
     private const string FOREIGN_INDEX_PREFIX = 'fi_';
     /** Number of MD5 characters used by Propel 2's unnamed foreign-key signature. */
     private const int FOREIGN_KEY_HASH_LENGTH = 6;
+    /** Propel vendor key whose index-level value controls the physical index kind. */
+    private const string MYSQL_INDEX_TYPE = 'Index_type';
+    /** Supported explicit MySQL full-text index declaration. */
+    private const string FULLTEXT_INDEX_TYPE = 'FULLTEXT';
 
     private LoggerInterface $log;
 
@@ -32,6 +36,9 @@ class PropelImporter
     public function __construct(Configuration $configuration) { $this->log = $configuration->logger; }
 
     /** Import all tables after validating the complete input; never replay old migrations.
+     * Database vendor defaults are inherited per table. Logical type casing and supported numeric
+     * SQL spellings are normalized without passing raw SQL into the target mapping. Junction tables
+     * stay explicit entities. Table-level index hints are reported and never applied to every index.
      * @param string $path Existing Propel schema.xml.
      * @param Configuration $configuration Destination for editable Doctrine mappings.
      * @param array<string, string> $modelNames Optional table-name to PHP-model-name overrides.
@@ -52,8 +59,13 @@ class PropelImporter
         }
         $names = [];
         $tables = Xml::children($database, 'table');
+        $databaseParameters = [];
+        $databaseMysqlSource = false;
         foreach (Xml::children($database) as $child) {
-            if ($child->localName !== 'table') {
+            if ($child->localName === 'vendor') {
+                foreach ($this->vendorParameters($child, ['Engine', 'Charset', 'Collate']) as $key => $value) { $databaseParameters[$key] = $value; }
+                $databaseMysqlSource = true;
+            } elseif ($child->localName !== 'table') {
                 throw new InvalidArgumentException('Unsupported Propel database element '.$child->localName.'.');
             }
         }
@@ -70,11 +82,26 @@ class PropelImporter
         $outputs = [];
         $columns = 0;
         $enums = 0;
+        $notices = [];
         foreach ($tables as $table) {
-            $this->assertAttributes($table, ['name', 'idMethod', 'phpName']);
-            $mysqlSource = ($configuration->connection['driver'] ?? '') === 'pdo_mysql';
+            $this->assertAttributes($table, ['name', 'idMethod', 'phpName', 'isCrossRef']);
+            if ($table->hasAttribute('isCrossRef')) {
+                $crossRef = $table->getAttribute('isCrossRef');
+                if (!in_array($crossRef, ['true', 'false', '1', '0'], true)) { throw new InvalidArgumentException('Invalid Propel isCrossRef value '.$crossRef.'.'); }
+                if ($crossRef === 'true' || $crossRef === '1') {
+                    $notices[] = 'Imported isCrossRef table '.$table->getAttribute('name').' as an explicit entity with its complete identifier and owning foreign keys. Implicit many-to-many APIs are not generated.';
+                }
+            }
+            $mysqlSource = $databaseMysqlSource || ($configuration->connection['driver'] ?? '') === 'pdo_mysql';
+            $tableParameters = $databaseParameters;
             foreach (Xml::children($table, 'vendor') as $vendor) {
-                if ($vendor->getAttribute('type') === 'mysql') { $mysqlSource = true; }
+                foreach ($this->vendorParameters($vendor, ['Engine', 'Charset', 'Collate', self::MYSQL_INDEX_TYPE]) as $key => $value) {
+                    if ($key === self::MYSQL_INDEX_TYPE) {
+                        if ($value !== self::FULLTEXT_INDEX_TYPE) { throw new InvalidArgumentException('Unsupported vendor index type '.$value.'.'); }
+                        $notices[] = 'MySQL table '.$table->getAttribute('name').' declares Index_type=FULLTEXT at table level. Propel applies Index_type per index; this table-level hint does not change index types.';
+                    } else { $tableParameters[$key] = $value; }
+                }
+                $mysqlSource = true;
             }
             if ($table->hasAttribute('idMethod') && !in_array($table->getAttribute('idMethod'), ['native', 'none'], true)) {
                 throw new InvalidArgumentException('Unsupported Propel identifier method.');
@@ -87,6 +114,9 @@ class PropelImporter
             $class = $configuration->namespace.'\\entities\\'.$model;
             $entity = $this->element($root, 'entity', ['name' => $class, 'table' => $table->getAttribute('name'), 'repository-class' => $configuration->namespace.'\\repositories\\'.$model.'Repository']);
             $entityOptions = $this->element($entity, 'options');
+            foreach ($tableParameters as $key => $value) {
+                $this->option($entityOptions, match ($key) { 'Engine' => 'engine', 'Charset' => 'charset', 'Collate' => 'collation' }, $value);
+            }
             $scalarNames = null;
             $foreignColumns = [];
             $primaryColumns = [];
@@ -111,7 +141,9 @@ class PropelImporter
                 $columns++;
                 $columnName = $column->getAttribute('name');
                 $property = lcfirst($column->getAttribute('phpName') ?: str_replace(' ', '', ucwords(str_replace('_', ' ', $columnName))));
-                $type = $this->columnType($column);
+                // Normalize once so defaults, enum handling, lengths, and physical type selection agree.
+                $propelType = strtoupper(trim($column->getAttribute('type')));
+                $type = $this->columnType($column, $propelType);
                 $isPrimary = in_array($columnName, $primaryColumns, true);
                 $nullable = $column->getAttribute('required') !== 'true' && !$isPrimary;
                 if (isset($foreignColumns[$columnName])) {
@@ -136,10 +168,10 @@ class PropelImporter
                     $attributes = ['name' => $property, 'column' => $columnName, 'type' => $type];
                     if (!$isPrimary) { $attributes['nullable'] = $nullable ? 'true' : 'false'; }
                     if ($column->hasAttribute('size')) {
-                        $attributes[in_array($column->getAttribute('type'), ['DECIMAL', 'NUMERIC'], true) ? 'precision' : 'length'] = $column->getAttribute('size');
+                        $attributes[in_array($propelType, ['DECIMAL', 'NUMERIC'], true) ? 'precision' : 'length'] = $column->getAttribute('size');
                     }
-                    if ($column->getAttribute('type') === 'LONGVARCHAR') { $attributes['length'] = '65535'; }
-                    if ($column->getAttribute('type') === 'CLOB') { $attributes['length'] = '4294967295'; }
+                    if ($propelType === 'LONGVARCHAR') { $attributes['length'] = '65535'; }
+                    if ($propelType === 'CLOB') { $attributes['length'] = '4294967295'; }
                     foreach (['precision', 'scale'] as $attribute) {
                         if ($column->hasAttribute($attribute)) { $attributes[$attribute] = $column->getAttribute($attribute); }
                     }
@@ -148,11 +180,11 @@ class PropelImporter
                         $this->element($field, 'generator', ['strategy' => 'IDENTITY']);
                     }
                     $options = $this->element($field, 'options');
-                    if ($column->getAttribute('type') === 'CHAR') { $this->option($options, 'fixed', 'true'); }
+                    if ($propelType === 'CHAR') { $this->option($options, 'fixed', 'true'); }
                     if (str_contains(strtolower($column->getAttribute('sqlType')), 'unsigned')) { $this->option($options, 'unsigned', 'true'); }
                     if ($column->getAttribute('autoIncrement') === 'true' && count($primaryColumns) > 1) { $this->option($options, 'commonormGenerated', 'true'); }
                     $labels = [];
-                    if ($column->getAttribute('type') === 'ENUM') {
+                    if ($propelType === 'ENUM') {
                         $enums++;
                         $type = 'commonorm_enum_'.substr(hash('sha256', $class.'.'.$columnName), 0, 20);
                         $field->setAttribute('type', $type);
@@ -162,7 +194,7 @@ class PropelImporter
                     }
                     if ($column->hasAttribute('default') || $column->hasAttribute('defaultValue')) {
                         $default = $column->hasAttribute('default') ? $column->getAttribute('default') : $column->getAttribute('defaultValue');
-                        if ($column->getAttribute('type') === 'BOOLEAN') {
+                        if ($propelType === 'BOOLEAN') {
                             $normalized = strtolower($default);
                             if (!in_array($normalized, ['true', 'false', '1', '0'], true)) { throw new InvalidArgumentException('Unsupported boolean default '.$default.'.'); }
                             $default = in_array($normalized, ['true', '1'], true) ? '1' : '0';
@@ -173,7 +205,7 @@ class PropelImporter
                             $default = (string) $ordinal;
                         }
                         $this->option($options, 'default', $default);
-                    } elseif ($mysqlSource && $column->getAttribute('type') === 'TIMESTAMP' && !$nullable) {
+                    } elseif ($mysqlSource && $propelType === 'TIMESTAMP' && !$nullable) {
                         // Propel's MySQL platform supplies this default even when XML omits it.
                         // Keep it in standard mapping options so diffs do not remove live defaults.
                         $this->option($options, 'default', 'CURRENT_TIMESTAMP');
@@ -195,16 +227,12 @@ class PropelImporter
                     }
                     $index = $this->element($container, $unique ? 'unique-constraint' : 'index', ['name' => $child->getAttribute('name'), 'columns' => implode(',', $indexColumns)]);
                     foreach (Xml::children($child, 'vendor') as $vendor) {
-                        foreach ($this->vendorParameters($vendor, ['Index_type']) as $value) {
-                            if ($value !== 'FULLTEXT' || $unique) { throw new InvalidArgumentException('Unsupported vendor index type '.$value.'.'); }
+                        foreach ($this->vendorParameters($vendor, [self::MYSQL_INDEX_TYPE]) as $value) {
+                            if ($value !== self::FULLTEXT_INDEX_TYPE || $unique) { throw new InvalidArgumentException('Unsupported vendor index type '.$value.'.'); }
                             $index->setAttribute('flags', 'fulltext');
                         }
                     }
-                } elseif ($child->localName === 'vendor') {
-                    foreach ($this->vendorParameters($child, ['Engine', 'Charset', 'Collate']) as $key => $value) {
-                        $this->option($entityOptions, match ($key) { 'Engine' => 'engine', 'Charset' => 'charset', 'Collate' => 'collation' }, $value);
-                    }
-                } elseif (!in_array($child->localName, ['column', 'foreign-key'], true)) {
+                } elseif (!in_array($child->localName, ['column', 'foreign-key', 'vendor'], true)) {
                     throw new InvalidArgumentException('Unsupported Propel table element '.$child->localName.'.');
                 }
             }
@@ -221,6 +249,10 @@ class PropelImporter
             $tableName = $table->getAttribute('name');
             $report .= '| '.$tableName.' | '.$database->getAttribute('namespace').'\\'.$table->getAttribute('phpName').' | '.$configuration->namespace.'\\entities\\'.$names[$tableName]." |\n";
         }
+        if ($notices !== []) {
+            $report .= "\n## Import notices\n\n";
+            foreach ($notices as $number => $notice) { $report .= ($number + 1).'. '.$notice."\n"; }
+        }
         $report .= "\n## Application work for the developer or AI agent\n\n"
             ."1. Run commonorm build. Edit concrete entities, queries, and repositories; generated bases are replaced on rebuild.\n"
             ."2. Port domain methods, lifecycle hooks, timestamps, validation, logging, and side effects from handwritten Propel classes.\n"
@@ -231,6 +263,7 @@ class PropelImporter
             ."7. Verify the imported physical schema before recording a Doctrine baseline. Keep the old migration history intact.\n"
             ."8. Test the native implementation against independently expected data and retained legacy behavior before cutting callers over.\n";
         Files::write($configuration->root.'/propel-import-report.md', $report);
+        foreach ($notices as $notice) { $this->log->info($notice); }
         $this->log->info('Imported '.count($tables).' Propel tables and '.$columns.' columns.');
         return new ImportResult(count($tables), $columns, $enums);
     }
@@ -289,26 +322,39 @@ class PropelImporter
         return $table->getAttribute('name').'_'.self::FOREIGN_KEY_PREFIX.substr(md5(strtolower($signature)), 0, self::FOREIGN_KEY_HASH_LENGTH);
     }
 
-    /** Map a known Propel type without depending on its generator or runtime.
+    /** Map normalized Propel types and supported numeric SQL declarations through existing DBAL types.
+     * Explicit INT/BIGINT declarations select physical storage for logical INTEGER/BIGINT columns;
+     * the selected DBAL type also determines the generated PHP scalar contract. Integer display widths
+     * do not change integer storage size. FLOAT uses DBAL smallfloat so MySQL
+     * retains single precision; DOUBLE/REAL retain their double-precision mapping unless explicitly
+     * overridden to FLOAT. Unsupported modifiers and overrides across unrelated type families fail explicitly.
      * @param DOMElement $column Source column.
-     * @return string DBAL type preserving the public scalar representation.
+     * @param string $propelType Uppercase logical type, normalized once by the import loop.
+     * @return string DBAL type preserving effective storage and its public scalar representation.
      * @throws InvalidArgumentException If a type or SQL override has no supported translation.
      */
-    private function columnType(DOMElement $column): string
+    private function columnType(DOMElement $column, string $propelType): string
     {
-        $sql = strtolower($column->getAttribute('sqlType'));
-        if ($sql !== '' && !in_array($sql, ['int unsigned', 'bigint unsigned'], true)) {
-            throw new InvalidArgumentException('Unsupported Propel SQL type '.$sql.'.');
-        }
-        return match ($column->getAttribute('type')) {
+        $type = match ($propelType) {
             'VARCHAR', 'CHAR' => 'string', 'INTEGER' => 'integer', 'BIGINT' => 'bigint',
             'SMALLINT', 'ENUM' => 'smallint', 'TINYINT' => 'commonorm_tinyint',
-            'LONGVARCHAR', 'CLOB' => 'text', 'DOUBLE', 'REAL', 'FLOAT' => 'float',
+            'LONGVARCHAR', 'CLOB' => 'text', 'DOUBLE', 'REAL' => 'float', 'FLOAT' => 'smallfloat',
             'DECIMAL', 'NUMERIC' => 'decimal', 'BOOLEAN' => 'boolean',
             'DATE' => 'date_immutable', 'TIME' => 'time_immutable',
             'TIMESTAMP' => TimestampType::NAME, 'DATETIME' => 'datetime_immutable',
-            default => throw new InvalidArgumentException('Unsupported Propel type '.$column->getAttribute('type').'.'),
+            default => throw new InvalidArgumentException('Unsupported Propel type '.$propelType.'.'),
         };
+        $sql = preg_replace('/\s+/', ' ', strtolower(trim($column->getAttribute('sqlType'))));
+        if ($sql !== '') {
+            if (preg_match('/^(int|bigint)(?:\s*\(\s*[0-9]+\s*\))?(?: unsigned)?$/D', $sql, $matches)) {
+                if (!in_array($propelType, ['INTEGER', 'BIGINT'], true)) { throw new InvalidArgumentException('Unsupported Propel SQL type '.$sql.' for '.$propelType.'.'); }
+                // Propel sqlType overrides storage; keeping the logical width would introduce schema drift.
+                $type = $matches[1] === 'int' ? 'integer' : 'bigint';
+            } elseif (in_array($sql, ['float', 'float unsigned'], true) && in_array($propelType, ['FLOAT', 'DOUBLE', 'REAL'], true)) {
+                $type = 'smallfloat';
+            } else { throw new InvalidArgumentException('Unsupported Propel SQL type '.$sql.'.'); }
+        }
+        return $type;
     }
 
     /** Reject unhandled attributes and nested elements instead of losing source schema behavior.
@@ -325,7 +371,7 @@ class PropelImporter
             }
         }
         $children = match ($element->localName) {
-            'database' => ['table'], 'table' => ['column', 'foreign-key', 'index', 'unique', 'vendor'],
+            'database' => ['table', 'vendor'], 'table' => ['column', 'foreign-key', 'index', 'unique', 'vendor'],
             'foreign-key' => ['reference'], 'index' => ['index-column', 'vendor'],
             'unique' => ['unique-column', 'vendor'], 'vendor' => ['parameter'],
             default => [],

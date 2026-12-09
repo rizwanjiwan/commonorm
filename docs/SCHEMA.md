@@ -235,9 +235,74 @@ Propel `LONGVARCHAR` imports as `text` with length 65535, preserving MySQL `TEXT
 
 For MySQL source context, a required `TIMESTAMP` with no explicit default imports with `<option name="default">CURRENT_TIMESTAMP</option>`, matching Propel's MySQL DDL. Explicit `default`/`defaultValue` takes precedence; nullable timestamps gain no inferred default. These are schema defaults. Generated entity insertion still requires deliberate timestamp assignment because ORM inserts can supply null instead of omitting the column.
 
-MySQL context is established by the configured `pdo_mysql` driver or a table's MySQL vendor settings. Vendor hints preserve that table's MySQL semantics even when importing for SQLite tests. Without either hint, the importer does not infer MySQL-only defaults or names. When a MySQL source schema has no vendor hints, import with its MySQL connection configuration before adapting the mappings for another database.
+MySQL context is established by the configured `pdo_mysql` driver or MySQL vendor settings on the database or table. Vendor settings preserve MySQL source semantics even when importing for SQLite tests. Without those hints, the importer does not infer MySQL-only defaults or names. When a MySQL source schema has no vendor hints, import with its MySQL connection configuration before adapting the mappings for another database.
 
 The importer also retains Propel's implicit foreign-key constraint and supporting index names. A single-column foreign key needs no extra index when the column is first in an existing primary, unique, or ordinary index. Otherwise the importer adds an explicit ordinary index with Propel's derived name, including its explicit-name substitution rule. A conflicting ordinary/unique index name stops import before any mappings are written. These declarations prevent unnecessary index rename migrations when adopting an existing MySQL database.
+
+## Propel import compatibility
+
+### Database vendor defaults
+
+MySQL `Engine`, `Charset`, and `Collate` settings may be declared on the Propel `<database>` or on individual tables. Database values become defaults for each table. A table overrides only the keys it supplies:
+
+```xml
+<database name="default">
+  <vendor type="mysql">
+    <parameter name="Engine" value="InnoDB"/>
+    <parameter name="Charset" value="utf8mb4"/>
+    <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+  </vendor>
+  <table name="documents" phpName="Document">
+    <column name="id" type="INTEGER" primaryKey="true" autoIncrement="true" required="true"/>
+    <vendor type="mysql">
+      <parameter name="Collate" value="utf8mb4_bin"/>
+    </vendor>
+  </table>
+</database>
+```
+
+This table retains `InnoDB` and `utf8mb4` and uses `utf8mb4_bin`. Import writes the resolved values as standard Doctrine entity options. Database-level vendor settings also establish MySQL source context for implicit timestamp defaults and supporting foreign-key indexes.
+
+### FULLTEXT scope
+
+A MySQL `Index_type=FULLTEXT` parameter inside an individual Propel `<index>` becomes a standard Doctrine index with `flags="fulltext"`. Multiple indexed columns retain their original order. Ordinary, unique, and foreign-key-supporting indexes keep their own definitions.
+
+The same parameter at **table level** is accepted as a known inert hint. Propel chooses index types from each index's own vendor information; it does not inherit a table-level FULLTEXT value for every index. Commonorm records that handling in `propel-import-report.md` and the configured logger. A table with only the table-level hint still has ordinary indexes. Unsupported values and FULLTEXT declarations on unique constraints remain explicit import errors.
+
+MySQL creates actual FULLTEXT indexes. SQLite substitutes an ordinary index and reports that substitution; it does not gain MySQL full-text search behavior. Put native `MATCH ... AGAINST` searches behind a named concrete repository method using its existing connection, as described in the [query guide](QUERIES.md#native-sql-in-concrete-repositories).
+
+### Logical and physical numeric types
+
+Propel logical type names are normalized before interpreting lengths, defaults, enum ordinals, or physical storage. `integer`, `Integer`, and `INTEGER` therefore produce the same typed API. This also applies to supported lowercase `enum`, `boolean`, `decimal`, `timestamp`, and text types.
+
+Enum labels keep their exact spelling and original zero-based order. For example, `type="enum" valueSet="Draft, Submitted, Archived" default="Submitted"` exposes those three strings and stores the default as ordinal `1`. A required column stays `NOT NULL`; an optional column without a default starts as `null`. Both `default` and `defaultValue` select labels from the original value set. Normalizing the type name does not normalize labels or make an unknown default valid.
+
+Supported explicit numeric declarations are translated through existing DBAL types and options:
+
+| Propel declaration | Doctrine mapping | MySQL storage |
+| --- | --- | --- |
+| `type="INTEGER" sqlType="int(11)"` | `integer` | Signed INT |
+| `type="integer" sqlType="int(11) unsigned"` | `integer` with `unsigned=true` | Unsigned INT |
+| `type="BIGINT" sqlType="bigint(20) unsigned"` | `bigint` with `unsigned=true` | Unsigned BIGINT |
+| `type="BIGINT" sqlType="int unsigned"` | `integer` with `unsigned=true` | Unsigned INT |
+| `type="BIGINT" sqlType="int(11)"` | `integer` | Signed INT |
+| `type="INTEGER" sqlType="bigint(20) unsigned"` | `bigint` with `unsigned=true` | Unsigned BIGINT |
+| `type="FLOAT" sqlType="float"` | `smallfloat` | FLOAT |
+| `type="float" sqlType="float unsigned"` | `smallfloat` with `unsigned=true` | Unsigned FLOAT |
+
+The corresponding declarations without integer display widths remain supported. SQL keyword case and ordinary whitespace are normalized. Integer display widths do not change integer storage size. FLOAT uses DBAL `smallfloat` to preserve single precision on MySQL; DBAL `float` emits DOUBLE PRECISION there. Plain Propel FLOAT also maps to `smallfloat`. DOUBLE/REAL keep the double-precision mapping unless a supported explicit FLOAT override is supplied.
+
+For logical `INTEGER` and `BIGINT`, an explicit supported `INT` or `BIGINT` declaration selects storage even when the logical width differs. It also selects the existing generated scalar contract: physical INT uses PHP `int`; physical BIGINT uses `int|string`. Getters and setters also accept/return `null` for uninitialized fields, and filters accept the corresponding scalar or list. Association ID methods derive their type from the referenced identifier. A logical BIGINT stored as INT therefore does not cause a migration that widens the column to BIGINT.
+
+Public PHP floating-point values remain `float`. SQLite uses its native numeric storage and does not reproduce MySQL's single-precision rounding or unsigned-range checks. Verify those guarantees on MySQL. Arbitrary SQL declarations, overrides across unrelated logical type families (such as VARCHAR or ENUM to INT), unsupported modifiers such as `ZEROFILL`, and misspelled attributes remain errors before any mapping files are written. Raw source SQL is not copied into a platform-specific column definition.
+
+### Explicit junction entities
+
+`isCrossRef="true"` marks a Propel join table for relationship scaffolding. Commonorm imports it as an explicit entity, preserving primary-key order, owning foreign keys, indexes, and additional columns. It reports that choice in the import report and logger. The flag accepts XML boolean spellings `true`, `false`, `1`, and `0`.
+
+For example, a `document_labels` table with identifier columns `document_id` and `label_id` becomes a concrete `DocumentLabel` entity with two association identifiers. Callers use generated methods such as `setDocument($document)`, `setLabel($label)`, `filterByDocumentId($id)`, and `filterByLabelId($id)`. A mapped `weight` column remains a normal typed field. The complete pair remains unique, and database foreign keys stay active. Importing this metadata does not create implicit many-to-many collections or inverse compatibility methods.
+
+Existing application-owned XML is never overwritten. To compare an older import with these translations, import into a temporary project, review the mapping differences, then rebuild the application's generated bases from its reviewed XML. Keep physical schema comparison and migration review in the normal workflow.
 
 ## Deliberate generation limits
 

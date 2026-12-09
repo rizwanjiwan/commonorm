@@ -8,6 +8,9 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
+use Doctrine\DBAL\Exception\NotNullConstraintViolationException;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use rizwanjiwan\commonorm\Configuration;
 use rizwanjiwan\commonorm\Console\Application;
@@ -351,6 +354,187 @@ class MySqlTest extends PackageTestCase
         }
         $freshness = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
         self::assertSame(0, $freshness->execute(['--check' => true]), $freshness->getDisplay());
+    }
+
+    /** Compare imported extensions with either upstream DDL or commonorm's own creation command.
+     * @return iterable<string, array{bool}> Independent source selection for the added generic tables.
+     */
+    public static function extendedMysqlSources(): iterable
+    {
+        yield 'independent Propel SQL' => [true];
+        yield 'commonorm schema command' => [false];
+    }
+
+    /** Verify inherited options, exact numeric storage, mixed index kinds, and explicit junction entities.
+     * @param bool $independent Whether to create the added tables from retained upstream Propel SQL.
+     * @return void
+     * @throws \Exception If import, generation, native DDL, or constraint verification fails.
+     */
+    #[DataProvider('extendedMysqlSources')]
+    public function testExtendedPropelDefinitionsPreserveNativeMysqlSchema(bool $independent): void
+    {
+        $import = new CommandTester(Application::create($this->configuration->root, $this->project)->find('propel:import'));
+        self::assertSame(0, $import->execute(['schema' => __DIR__.'/Fixtures/propel/compatibility.schema.xml']), $import->getDisplay());
+        $build = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        $manager = $this->project->beginJob();
+        $connection = $manager->getConnection();
+        if ($independent) {
+            $statements = json_decode(file_get_contents(__DIR__.'/Fixtures/propel/compatibility.mysql.statements.json'), true, flags: JSON_THROW_ON_ERROR);
+            foreach ($statements as $statement) { $connection->executeStatement($statement); }
+        } else {
+            $create = new CommandTester(Application::create($this->configuration->root, $this->project)->find('orm:schema-tool:update'));
+            self::assertSame(0, $create->execute(['--force' => true]), $create->getDisplay());
+        }
+        self::assertSame(1, (int) $connection->fetchOne('SELECT @@FOREIGN_KEY_CHECKS'));
+        $provider = new SchemaProvider($this->project);
+        self::assertSame([], $provider->getUpdateSql(), 'Independent legacy DDL and generated target definitions must agree.');
+        $schema = $connection->createSchemaManager()->introspectSchema();
+        $documents = $schema->getTable('documents');
+        self::assertSame('InnoDB', $documents->getOption('engine'));
+        self::assertSame('utf8mb4_bin', $documents->getOption('collation'));
+        self::assertSame('utf8mb4_unicode_ci', $schema->getTable('authors')->getOption('collation'));
+        self::assertTrue($documents->getIndex('search_text')->hasFlag('fulltext'));
+        self::assertSame(['title', 'body'], $documents->getIndex('search_text')->getColumns());
+        self::assertSame(['title', 'created'], $documents->getIndex('title_created')->getColumns());
+        self::assertFalse($documents->getIndex('created')->hasFlag('fulltext'));
+        self::assertFalse($documents->getIndex('documents_fi_125144')->hasFlag('fulltext'));
+        self::assertTrue($documents->getIndex('code_unique')->isUnique());
+        self::assertFalse($documents->getIndex('code_unique')->hasFlag('fulltext'));
+        self::assertFalse($schema->getTable('labels')->getIndex('name')->hasFlag('fulltext'));
+        self::assertTrue($documents->getColumn('id')->getUnsigned());
+        self::assertTrue($documents->getColumn('wide_id')->getUnsigned());
+        self::assertFalse($documents->getColumn('signed_count')->getUnsigned());
+        foreach (['factor' => false, 'unsigned_factor' => true] as $column => $unsigned) {
+            $physical = $connection->fetchAssociative('SELECT DATA_TYPE, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', ['documents', $column]);
+            self::assertSame('float', $physical['DATA_TYPE']);
+            self::assertSame($unsigned, str_contains($physical['COLUMN_TYPE'], 'unsigned'));
+        }
+        $junction = $schema->getTable('document_labels');
+        self::assertSame(['document_id', 'label_id'], $junction->getPrimaryKey()->getColumns());
+        self::assertCount(2, $junction->getForeignKeys());
+        $authorClass = $this->generated('entities\\Author');
+        $documentClass = $this->generated('entities\\Document');
+        $labelClass = $this->generated('entities\\Label');
+        $linkClass = $this->generated('entities\\DocumentLabel');
+        $author = (new $authorClass())->setName('Author');
+        $authorClass::getRepository()->save($author);
+        $document = (new $documentClass())->setAuthor($author)->setTitle('Orchid example')->setBody('Orchid indexing regression')
+            ->setCode('DOC00001')->setCreated(new DateTimeImmutable('2026-01-01'));
+        $documentClass::getRepository()->save($document);
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM documents WHERE MATCH(title, body) AGAINST(?)', ['Orchid']));
+        $label = (new $labelClass())->setName('Label');
+        $labelClass::getRepository()->save($label);
+        $link = (new $linkClass())->setDocument($document)->setLabel($label)->setCreated(new DateTimeImmutable('2026-01-01'));
+        $linkClass::getRepository()->save($link);
+        $manager->clear();
+        $loaded = $linkClass::getRepository()->query()->filterByDocumentId($document->getId())->filterByLabelId($label->getId())->requireOne();
+        self::assertSame(1, $loaded->getWeight());
+        self::assertSame(1.5, $loaded->getDocument()->getFactor());
+        self::assertSame(2.25, $loaded->getDocument()->getUnsignedFactor());
+        self::assertSame($documentClass::STATUS_DRAFT, $loaded->getDocument()->getStatus());
+        self::assertFalse($loaded->getDocument()->getEnabled());
+        try {
+            $connection->executeStatement('INSERT INTO document_labels (document_id, label_id, weight, created) VALUES (?, ?, ?, ?)', [$document->getId(), $label->getId(), 1, '2026-01-01']);
+            self::fail('The junction identifier must remain unique on MySQL.');
+        } catch (UniqueConstraintViolationException) { self::assertSame(1, $linkClass::getRepository()->query()->count()); }
+        try {
+            $connection->executeStatement('INSERT INTO document_labels (document_id, label_id, weight, created) VALUES (?, ?, ?, ?)', [$document->getId(), 999, 1, '2026-01-01']);
+            self::fail('Junction foreign keys must remain enabled on MySQL.');
+        } catch (ForeignKeyConstraintViolationException) { self::assertSame(1, $linkClass::getRepository()->query()->count()); }
+        $linkClass::getRepository()->remove($loaded);
+        self::assertSame(0, $linkClass::getRepository()->query()->count());
+        self::assertSame([], $provider->getUpdateSql());
+        $freshness = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $freshness->execute(['--check' => true]), $freshness->getDisplay());
+    }
+
+    /** Explicit integer widths and lowercase enums agree with independent DDL and generated schemas.
+     * Exercises both override directions, unsigned values, generated IDs, foreign keys, all enum
+     * ordinals, zero/nonzero defaults, nullable values, and native NOT NULL enforcement.
+     * @param bool $independent Whether the two added tables come from upstream Propel SQL.
+     * @return void
+     * @throws \Exception If public CLI execution, physical inspection, or persistence fails.
+     */
+    #[DataProvider('extendedMysqlSources')]
+    public function testIntegerOverridesAndLowercaseEnumsPreserveNativeMysqlSchema(bool $independent): void
+    {
+        $import = new CommandTester(Application::create($this->configuration->root, $this->project)->find('propel:import'));
+        self::assertSame(0, $import->execute(['schema' => __DIR__.'/Fixtures/propel/numeric-overrides.schema.xml']), $import->getDisplay());
+        $build = new CommandTester(Application::create($this->configuration->root, $this->project)->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        $manager = $this->project->beginJob();
+        $connection = $manager->getConnection();
+        if ($independent) {
+            $statements = json_decode(file_get_contents(__DIR__.'/Fixtures/propel/numeric-overrides.mysql.statements.json'), true, flags: JSON_THROW_ON_ERROR);
+            foreach ($statements as $statement) { $connection->executeStatement($statement); }
+        } else {
+            $create = new CommandTester(Application::create($this->configuration->root, $this->project)->find('orm:schema-tool:update'));
+            self::assertSame(0, $create->execute(['--force' => true]), $create->getDisplay());
+        }
+        self::assertSame(1, (int) $connection->fetchOne('SELECT @@FOREIGN_KEY_CHECKS'));
+        $provider = new SchemaProvider($this->project);
+        self::assertSame([], $provider->getUpdateSql(), 'Explicit storage overrides must match independent Propel tables without a migration.');
+        foreach (['numeric_records' => ['id' => 'int', 'external_id' => 'bigint', 'signed_count' => 'int'], 'numeric_references' => ['id' => 'bigint', 'record_id' => 'int']] as $table => $columns) {
+            foreach ($columns as $column => $expected) {
+                $physical = $connection->fetchAssociative('SELECT DATA_TYPE, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $column]);
+                self::assertSame($expected, $physical['DATA_TYPE']);
+                self::assertSame($column !== 'signed_count', str_contains($physical['COLUMN_TYPE'], 'unsigned'));
+            }
+        }
+        $class = $this->generated('entities\\NumericRecord');
+        $referenceClass = $this->generated('entities\\NumericReference');
+        self::assertSame('int', (new \ReflectionMethod($class, 'getId'))->getReturnType()->getName());
+        self::assertSame('int', (new \ReflectionMethod($referenceClass, 'getRecordId'))->getReturnType()->getName());
+        self::assertSame(['Draft', 'Submitted', 'Archived'], $class::STATE_VALUES);
+        $record = (new $class())->setExternalId('18446744073709551615');
+        self::assertSame(-2, $record->getSignedCount());
+        self::assertSame($class::STATE_SUBMITTED, $record->getState());
+        self::assertSame($class::INITIAL_STATE_DRAFT, $record->getInitialState());
+        self::assertSame($class::OPTIONAL_DEFAULT_ARCHIVED, $record->getOptionalDefault());
+        self::assertNull($record->getOptionalState());
+        $repository = $class::getRepository($manager);
+        $repository->save($record);
+        self::assertIsInt($record->getId());
+        $id = $record->getId();
+        self::assertSame(['state' => 1, 'initial_state' => 0, 'optional_state' => null, 'optional_default' => 2],
+            $connection->fetchAssociative('SELECT state, initial_state, optional_state, optional_default FROM numeric_records WHERE id = ?', [$id]));
+        $reference = (new $referenceClass())->setRecord($record);
+        $referenceClass::getRepository($manager)->save($reference);
+        self::assertNotNull($reference->getId());
+        $manager->clear();
+        $loaded = $repository->query()->filterById($id)->filterByExternalId('18446744073709551615')->requireOne();
+        self::assertSame('18446744073709551615', $loaded->getExternalId());
+        $linked = $referenceClass::getRepository($manager)->query()->filterByRecordId($id)->requireOne();
+        self::assertSame($loaded, $linked->getRecord());
+        self::assertSame($id, $linked->getRecordId());
+        foreach ($class::STATE_VALUES as $ordinal => $label) {
+            $loaded->setState($label)->setOptionalState($label)->setOptionalDefault(null);
+            $repository->save($loaded);
+            self::assertSame($ordinal, (int) $connection->fetchOne('SELECT state FROM numeric_records WHERE id = ?', [$id]));
+            $manager->clear();
+            $loaded = $repository->query()->filterByState($label)->filterByOptionalState($label)->requireOne();
+            self::assertSame($label, $loaded->getState());
+            self::assertSame($label, $loaded->getOptionalState());
+            self::assertNull($loaded->getOptionalDefault());
+        }
+        try {
+            $connection->executeStatement('UPDATE numeric_records SET state = NULL WHERE id = ?', [$id]);
+            self::fail('Required lowercase enums must retain their native NOT NULL constraint.');
+        } catch (NotNullConstraintViolationException) { self::assertSame(1, $repository->query()->count()); }
+        try {
+            $connection->executeStatement('INSERT INTO numeric_references (record_id) VALUES (?)', [999]);
+            self::fail('Physical integer overrides must retain enabled foreign keys.');
+        } catch (ForeignKeyConstraintViolationException) { self::assertSame(1, (int) $connection->fetchOne('SELECT @@FOREIGN_KEY_CHECKS')); }
+        // INT UNSIGNED retains its full 32-bit range; this is distinct from BIGINT's larger range.
+        $connection->executeStatement('INSERT INTO numeric_records (id) VALUES (?)', [4294967295]);
+        self::assertSame(4294967295, $repository->query()->filterById(4294967295)->requireOne()->getId());
+        $linked = $referenceClass::getRepository($manager)->query()->filterByRecordId($id)->requireOne();
+        $referenceClass::getRepository($manager)->remove($linked);
+        $repository->remove($loaded);
+        self::assertSame(1, $repository->query()->count());
+        self::assertSame([], $provider->getUpdateSql());
+        self::assertSame(0, $build->execute(['--check' => true]), $build->getDisplay());
     }
 
     /** Release only the database allocated by this test instance.

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<database name="default" namespace="Example\Legacy\Model" defaultIdMethod="native">
+  <vendor type="mysql">
+    <parameter name="Engine" value="InnoDB"/>
+    <parameter name="Charset" value="utf8mb4"/>
+    <parameter name="Collate" value="utf8mb4_unicode_ci"/>
+  </vendor>
+  <table name="authors" phpName="Author">
+    <column name="id" type="integer" sqlType="int(11) unsigned" primaryKey="true" autoIncrement="true" required="true"/>
+    <column name="name" type="varchar" size="80" required="true"/>
+  </table>
+  <table name="documents" phpName="Document">
+    <column name="id" type="INTEGER" sqlType="int(11) unsigned" primaryKey="true" autoIncrement="true" required="true"/>
+    <column name="author_id" type="integer" sqlType="int(11) unsigned" required="true"/>
+    <column name="title" type="varchar" size="120" required="true"/>
+    <column name="body" type="longvarchar" required="true"/>
+    <column name="code" type="char" size="8" required="true"/>
+    <column name="status" type="enum" valueSet="Draft, Published" default="Draft" required="true"/>
+    <column name="factor" type="FLOAT" sqlType="float" defaultValue="1.5" required="true"/>
+    <column name="unsigned_factor" type="float" sqlType="float unsigned" defaultValue="2.25" required="true"/>
+    <column name="wide_id" type="bigint" sqlType="bigint(20) unsigned"/>
+    <column name="signed_count" type="integer" sqlType="int(11)" default="0" required="true"/>
+    <column name="enabled" type="boolean" default="false" required="true"/>
+    <column name="amount" type="decimal" size="10" scale="2" defaultValue="12.50" required="true"/>
+    <column name="created" type="timestamp" required="true"/>
+    <foreign-key foreignTable="authors" phpName="Author"><reference local="author_id" foreign="id"/></foreign-key>
+    <index name="created"><index-column name="created"/></index>
+    <index name="title_created"><index-column name="title"/><index-column name="created"/></index>
+    <index name="search_text">
+      <index-column name="title"/><index-column name="body"/>
+      <vendor type="mysql"><parameter name="Index_type" value="FULLTEXT"/></vendor>
+    </index>
+    <unique name="code_unique"><unique-column name="code"/></unique>
+    <vendor type="mysql">
+      <parameter name="Collate" value="utf8mb4_bin"/>
+      <parameter name="Index_type" value="FULLTEXT"/>
+    </vendor>
+  </table>
+  <table name="labels" phpName="Label">
+    <column name="id" type="integer" sqlType="int(11) unsigned" primaryKey="true" autoIncrement="true" required="true"/>
+    <column name="name" type="varchar" size="80" required="true"/>
+    <index name="name"><index-column name="name"/></index>
+    <vendor type="mysql"><parameter name="Index_type" value="FULLTEXT"/></vendor>
+  </table>
+  <table name="document_labels" phpName="DocumentLabel" isCrossRef="true">
+    <column name="document_id" type="integer" sqlType="int(11) unsigned" primaryKey="true" required="true"/>
+    <column name="label_id" type="integer" sqlType="int(11) unsigned" primaryKey="true" required="true"/>
+    <column name="weight" type="integer" default="1" required="true"/>
+    <column name="created" type="timestamp" required="true"/>
+    <foreign-key foreignTable="documents" phpName="Document"><reference local="document_id" foreign="id"/></foreign-key>
+    <foreign-key foreignTable="labels" phpName="Label"><reference local="label_id" foreign="id"/></foreign-key>
+  </table>
+</database>

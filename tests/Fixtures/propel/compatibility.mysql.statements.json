@@ -1,0 +1,12 @@
+[
+    "SET FOREIGN_KEY_CHECKS = 0",
+    "DROP TABLE IF EXISTS authors",
+    "CREATE TABLE authors\n(\n    id int(11) unsigned NOT NULL AUTO_INCREMENT,\n    name VARCHAR(80) NOT NULL,\n    PRIMARY KEY (id)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_unicode_ci'",
+    "DROP TABLE IF EXISTS documents",
+    "CREATE TABLE documents\n(\n    id int(11) unsigned NOT NULL AUTO_INCREMENT,\n    author_id int(11) unsigned NOT NULL,\n    title VARCHAR(120) NOT NULL,\n    body TEXT NOT NULL,\n    code CHAR(8) NOT NULL,\n    status TINYINT DEFAULT 0 NOT NULL,\n    factor float DEFAULT 1.5 NOT NULL,\n    unsigned_factor float unsigned DEFAULT 2.25 NOT NULL,\n    wide_id bigint(20) unsigned,\n    signed_count int(11) DEFAULT 0 NOT NULL,\n    enabled TINYINT(1) DEFAULT 0 NOT NULL,\n    amount DECIMAL(10,2) DEFAULT 12.50 NOT NULL,\n    created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (id),\n    UNIQUE INDEX code_unique (code),\n    INDEX created (created),\n    INDEX title_created (title, created),\n    FULLTEXT INDEX search_text (title, body),\n    INDEX documents_fi_125144 (author_id),\n    CONSTRAINT documents_fk_125144\n        FOREIGN KEY (author_id)\n        REFERENCES authors (id)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_bin'",
+    "DROP TABLE IF EXISTS labels",
+    "CREATE TABLE labels\n(\n    id int(11) unsigned NOT NULL AUTO_INCREMENT,\n    name VARCHAR(80) NOT NULL,\n    PRIMARY KEY (id),\n    INDEX name (name)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_unicode_ci'",
+    "DROP TABLE IF EXISTS document_labels",
+    "CREATE TABLE document_labels\n(\n    document_id int(11) unsigned NOT NULL,\n    label_id int(11) unsigned NOT NULL,\n    weight INTEGER DEFAULT 1 NOT NULL,\n    created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (document_id,label_id),\n    INDEX document_labels_fi_7a2262 (label_id),\n    CONSTRAINT document_labels_fk_2e96bb\n        FOREIGN KEY (document_id)\n        REFERENCES documents (id),\n    CONSTRAINT document_labels_fk_7a2262\n        FOREIGN KEY (label_id)\n        REFERENCES labels (id)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_unicode_ci'",
+    "SET FOREIGN_KEY_CHECKS = 1"
+]

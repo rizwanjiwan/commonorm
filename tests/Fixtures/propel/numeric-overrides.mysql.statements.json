@@ -1,0 +1,8 @@
+[
+    "SET FOREIGN_KEY_CHECKS = 0",
+    "DROP TABLE IF EXISTS numeric_records",
+    "CREATE TABLE numeric_records\n(\n    id int unsigned NOT NULL AUTO_INCREMENT,\n    external_id bigint(20) unsigned,\n    signed_count int(11) DEFAULT -2 NOT NULL,\n    state TINYINT DEFAULT 1 NOT NULL,\n    initial_state TINYINT DEFAULT 0 NOT NULL,\n    optional_state TINYINT,\n    optional_default TINYINT DEFAULT 2,\n    PRIMARY KEY (id)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_unicode_ci'",
+    "DROP TABLE IF EXISTS numeric_references",
+    "CREATE TABLE numeric_references\n(\n    id bigint(20) unsigned NOT NULL AUTO_INCREMENT,\n    record_id int unsigned NOT NULL,\n    PRIMARY KEY (id),\n    INDEX numeric_references_fi_a1a66d (record_id),\n    CONSTRAINT numeric_references_fk_a1a66d\n        FOREIGN KEY (record_id)\n        REFERENCES numeric_records (id)\n) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_unicode_ci'",
+    "SET FOREIGN_KEY_CHECKS = 1"
+]
