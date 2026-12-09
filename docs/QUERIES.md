@@ -229,6 +229,7 @@ The default direction is `ASC`. The ID term provides a stable tie-breaker for eq
 | `count()` | Integer count of matches, ignoring ordering and limits on a clone |
 | `paginate($page, $pageSize)` | A typed `Page<User>` with results and total count |
 | `delete()` | Number of matching root models removed through Doctrine, followed by one flush |
+| `deleteBulk()` | Actual root rows deleted from an explicit bounded identifier window, without loading entities or flushing |
 
 `requireOne()` does not assert that exactly one row matches. Use ordering when the choice of first row matters. Query construction and filter chaining do not fetch results; execution methods can surface Doctrine/database errors.
 
@@ -345,6 +346,48 @@ $removed = UserQuery::create($manager)
 This selects matching roots using the query's filters and limit, calls Doctrine `remove()` for each, and flushes once. It returns the number of selected roots, excluding additional rows removed by mapped cascades. ORM lifecycle listeners, mapped removal cascades, and database foreign-key restrictions remain active. It loads the matching entities and is intended for bounded cleanup; design explicit batches for large datasets. Use `withCollectionPagination()` for a limited deletion whose joins multiply roots.
 
 The flush also writes other pending changes in the same manager. A failure propagates without automatic retry. Database cascades do not invoke ORM hooks on children that the ORM did not load. Port application cleanup and side effects deliberately; an old Propel hook is not transferred by importing XML.
+
+### Bounded bulk deletion
+
+Use `deleteBulk()` for cleanup that can bypass ORM behavior. An ordinary batch of up to 500 single-column identifiers executes one identifier SELECT and one set-based DELETE, excluding transaction commands. It never selects payload columns or hydrates entities, including related entities requested by fetch joins.
+
+Use a dedicated empty manager and close it after cleanup. Pass the current connection when the caller owns a transaction:
+
+```php
+// $project and $manager belong to this application's existing bootstrap.
+$cleanupManager = $project->createManager($manager->getConnection());
+try {
+    $removed = UserQuery::create($cleanupManager)
+        ->filterByEmail('%@obsolete.example', Comparison::LIKE)
+        ->orderById()
+        ->limit(500)
+        ->deleteBulk();
+} finally {
+    $cleanupManager->close();
+}
+```
+
+1. An explicit nonnegative `limit()` is required; a concrete query's offset must also be nonnegative. `limit(0)` returns zero without SQL or transaction commands after validating the query shape. No matches require one SELECT and no DELETE. The source query's filters, bindings, ordering, offset, limit, and fetch selections remain unchanged.
+2. Root field ordering is retained. Missing identifier sort fields are appended ascending to resolve ties. With no ordering, the complete identifier is ordered ascending. A concrete query's offset skips matching roots before the bounded window. This defines a repeatable order for unchanged data; concurrent inserts, updates, or removals can change later batches.
+3. Supported roots have scalar single-column or composite identifiers and no inheritance. All components of a composite identifier remain paired in deletion predicates. Mapped owning to-one joins, including fetched joins and chains of those joins, remain in the identifier SELECT. These joins retain one row per root, so `distinct()` is redundant on that SELECT. Root scalar ordering and generated foreign-key ordering such as `orderByOwnerId()` are supported.
+4. Association-based identifiers, arbitrary or collection joins, multiple roots, grouping/having, aggregate or custom scalar selections, `INDEX BY`, query hints, and ordering by joined fields or expressions are rejected with `LogicException` before any SQL. Use a separate reviewed repository operation for those shapes. `withCollectionPagination()` does not expand bulk join support.
+5. Deletes use at most **900 identifier parameters per statement**, a conservative budget below SQLite's legacy 999-variable limit. A one-column key fits 900 roots per DELETE; a two-column key fits 450. Larger requested windows use one SELECT followed by the needed DELETE chunks. Selection bindings retain their normal database limits; this budget does not split large filter operands.
+6. The return is the sum of actual root rows deleted, excluding database cascades. A concurrent removal between selection and deletion can reduce the count below the selected count. Selection does not lock the roots or recheck every original filter during deletion; the DELETE targets the selected identifiers. Plan cleanup around data that is safe to remove under that policy.
+
+Bulk deletion bypasses ORM `postLoad`, removal events/callbacks, ORM removal cascades, and implicit optimistic-version checks. Explicit version filters still apply to selection. Database foreign keys and database cascades remain enabled. Use `delete()` when application hooks, ORM cascades, or version checks are required.
+
+By default, `deleteBulk()` rejects a manager with existing managed objects, pending inserts, or other scheduled work. It never calls `flush()`, `clear()`, or `detach()`. If the caller deliberately accepts stale objects, use the explicit option:
+
+```php
+$removed = UserQuery::create($manager)
+    ->filterByEmail('obsolete@example.test')
+    ->limit(1)
+    ->deleteBulk(allowStaleManagedState: true);
+```
+
+That option preserves all managed objects and pending work. A deleted object can still be returned by the manager's identity map, and a later flush can fail or try to write stale data. The caller must discard or reconcile affected objects before using or flushing that manager again. A dedicated cleanup manager also cannot refresh affected objects already loaded in another manager.
+
+The operation uses its manager's existing connection. If a transaction is already active, bulk deletion neither starts a nested transaction nor commits or rolls back the caller's transaction. On failure, propagate the exception to the existing caller error boundary and roll back there; earlier chunks can remain pending in that transaction. Without an existing transaction, the method owns one transaction around the SELECT and all DELETE chunks and rolls it back on failure. Transaction guarantees depend on the database's transactional table support. Failed writes are never retried automatically.
 
 ## Manager lifecycle
 

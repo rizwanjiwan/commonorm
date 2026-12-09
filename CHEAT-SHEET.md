@@ -110,6 +110,33 @@ on a clone. A concrete query's offset remains effective; collection pagination
 counts distinct roots without invoking the entity paginator. The source query
 keeps its ordering, offset, and limit. See [result behavior](docs/QUERIES.md#ordering-and-results).
 
+### 1.6 Delete a bounded cleanup batch without loading models
+
+```php
+$cleanupManager = $project->createManager($manager->getConnection());
+try {
+    $removed = UserQuery::create($cleanupManager)
+        ->filterByEmail('obsolete@example.test')
+        ->orderById()
+        ->limit(500)
+        ->deleteBulk();
+} finally {
+    $cleanupManager->close();
+}
+```
+
+`deleteBulk()` requires a limit and an empty manager by default. It selects complete
+scalar identifiers, then deletes them together. A normal 500-row single-key batch
+uses one SELECT and one DELETE. Larger key batches are split at 900 identifier
+parameters per DELETE. Root ordering and offsets remain effective; missing ID
+sort fields are appended ascending. The return counts actual root deletions.
+
+ORM events, removal cascades, and implicit version checks are bypassed; database
+constraints still apply. The method preserves caller transactions and never flushes
+or clears managed work. Explicit `allowStaleManagedState: true` preserves existing
+objects, which can remain stale after deletion. Use `delete()` for ORM removal
+behavior. See [supported shapes and transaction rules](docs/QUERIES.md#bounded-bulk-deletion).
+
 ## 2. Build and run migrations
 
 Migration files normally live in `migrations/`. Both SQL and PHP versions use the

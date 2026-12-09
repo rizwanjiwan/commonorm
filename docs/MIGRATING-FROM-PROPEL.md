@@ -107,6 +107,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
 | `UserQuery::create()->filterByEmail($email)->delete()` | Same typed query shape; selects models and removes through Doctrine, then flushes once |
+| Bounded cleanup that needs no ORM hooks/cascades | `UserQuery::create($cleanupManager)->filterByEmail($email)->orderById()->limit(500)->deleteBulk()` |
 | `UserQuery::create()->filterByEmail($email)->exists()` | Same typed query shape; one scalar SELECT with no entity loading or `postLoad` event |
 | `UserTableMap::COL_IS_DELETED_FALSE` | `User::IS_DELETED_FALSE` |
 | `Criteria::GREATER_EQUAL` | Generated project `Comparison::GREATER_EQUAL` |
@@ -115,6 +116,10 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
 
 Use `exists()` for a boolean presence check. It retains criteria and typed bindings, overrides any existing limit (including zero), and leaves the source query unchanged. A concrete query's offset still applies: ordinary joins skip SQL rows, while `distinct()` and collection pagination skip distinct roots. The check omits ordering only on its clone and bypasses the collection paginator. Earlier commonorm versions delegated to `findOne()` and could run `postLoad`; callers that need a loaded model or its load hooks must use `findOne()` or `requireOne()`. See [existence checks](QUERIES.md#ordering-and-results).
+
+For large cleanup jobs, `deleteBulk()` selects complete scalar identifiers and deletes them together, usually one SELECT plus one DELETE for 500 single-column keys. It requires an explicit limit, retains filters/root ordering/offsets, appends missing identifier tie breakers, and chunks DELETEs at 900 identifier parameters. Scalar composite keys and mapped owning to-one joins are supported; association-based keys, multiplying/arbitrary joins, grouping, and non-root ordering are rejected before SQL. It returns actual root deletions and bypasses ORM events, ORM removal cascades, and implicit optimistic-version checks. Database constraints/cascades still apply.
+
+Use a dedicated empty cleanup manager from `$project->createManager($manager->getConnection())` and close it afterwards. Reusing a manager with managed or pending work requires `deleteBulk(allowStaleManagedState: true)` and an explicit plan to discard or reconcile stale objects before further use. Bulk deletion never flushes or clears that work. It retains the caller's transaction; roll back that transaction at the existing error boundary if a chunk fails. Without a caller transaction, it owns and rolls back the whole batch on failure. Writes are never retried. See [the complete cleanup example and limits](QUERIES.md#bounded-bulk-deletion) before replacing existing deletion calls.
 
 Named filters and sort methods remain familiar:
 

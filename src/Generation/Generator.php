@@ -179,7 +179,7 @@ class Generator
         $name = $model->shortName();
         $code = $this->header($namespace.'\\query\\base')
             .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n\n"
-            .'/** Explicit typed query methods for '.$name.'.'."\n * Inherits exists(): one scalar SELECT without loading entities or changing this query.\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
+            .'/** Explicit typed query methods for '.$name.'.'."\n * Inherits exists(): one scalar SELECT without loading entities or changing this query.\n * Inherits deleteBulk(): limited identifier-only deletion; requires empty or explicitly accepted stale managed state.\n * Bulk deletion bypasses ORM events, removal cascades, and implicit version checks.\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
             .'class '.$name.'QueryBase extends \\rizwanjiwan\\commonorm\\Query\\Query'."\n{\n"
             .'    /** Declare the concrete mapped entity.'."\n     * @return class-string<\\".$model->class."> Entity class.\n     */\n"
             .'    protected static function modelClass(): string'."\n    {\n        return \\".$model->class."::class;\n    }\n";

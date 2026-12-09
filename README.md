@@ -124,6 +124,8 @@ Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composit
 
 Repository instances come from Doctrine's existing repository cache. `EntityInterface` requires static `getRepository()`; generated entities supply a concrete repository return type. Entities do not carry a manager and have no instance `save()` or `delete()`. Query `delete()` removes matching entities through Doctrine and flushes once, returning the selected model count. Repository and query flushes also flush other pending changes in that manager's unit of work, following normal Doctrine behavior.
 
+For bounded cleanup that can bypass ORM removal behavior, `deleteBulk()` selects complete scalar identifiers and deletes them together. It requires an explicit limit and an empty manager by default, preserves caller transactions, and never flushes or clears managed work. ORM events, removal cascades, and implicit version checks are bypassed; database constraints remain active. See [bulk deletion](docs/QUERIES.md#bounded-bulk-deletion) for supported keys/joins, parameter chunking, and the explicit stale-state option.
+
 ## One CLI
 
 Run `vendor/bin/commonorm list` or add `--help` to any command. This is Symfony Console containing native Doctrine commands plus package commands:

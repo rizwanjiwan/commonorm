@@ -9,9 +9,13 @@ use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Query\Expr\Andx;
 use Doctrine\ORM\Query\Expr\Comparison as ExpressionComparison;
+use Doctrine\ORM\Query\Expr\From;
 use Doctrine\ORM\Query\Expr\Func;
+use Doctrine\ORM\Query\Expr\Join;
+use Doctrine\ORM\Query\Expr\OrderBy;
 use Doctrine\ORM\Query\Expr\Orx;
 use Doctrine\ORM\Query\Parameter;
 use Doctrine\ORM\QueryBuilder;
@@ -27,6 +31,9 @@ use rizwanjiwan\commonorm\Runtime\Scope;
  */
 abstract class Query
 {
+    /** Stay below SQLite's legacy 999-variable limit and keep composite OR expressions bounded. */
+    private const int BULK_DELETE_PARAMETER_LIMIT = 900;
+
     protected readonly EntityManagerInterface $entityManager;
     protected QueryBuilder $query;
     /** Enable Doctrine's identifier window when joins can produce several rows per root model. */
@@ -113,6 +120,157 @@ abstract class Query
         foreach ($models as $model) { $this->entityManager->remove($model); }
         $this->entityManager->flush();
         return count($models);
+    }
+
+    /** Delete a bounded identifier window without loading models or flushing managed changes.
+     * Supports scalar single/composite keys, owning to-one joins, and root field/foreign-key ordering.
+     * Missing identifier sort fields are appended as ascending tie breakers on an execution clone.
+     * ORM load/removal events, removal cascades, and implicit version checks are bypassed; database
+     * constraints and database cascades still apply. The manager must be empty by default. Use a
+     * dedicated manager and close it afterwards, or explicitly accept stale existing objects.
+     * The caller's transaction is retained. Otherwise this call owns one transaction for the whole
+     * batch, including all chunks. A caller-owned transaction must be rolled back by its caller
+     * after a failure; this method never retries a write, flushes, clears, or detaches objects.
+     * @param bool $allowStaleManagedState Whether to preserve existing managed/pending objects even
+     *     though deleted rows leave those objects stale. Discard or reconcile affected state before reuse.
+     * @return int Actual root rows deleted, excluding database cascades; concurrent removals may
+     *     reduce this below the selected count. limit(0) returns zero without executing SQL.
+     * @throws LogicException If query bounds are missing/negative, it has an unsupported shape or unfinished
+     *     group, or its manager contains managed/pending state without explicit permission.
+     * @throws \Exception If metadata loading, conversion, selection, deletion, or a transaction fails.
+     */
+    public function deleteBulk(bool $allowStaleManagedState = false): int
+    {
+        $copy = clone $this;
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        $copy->prepareBulkDeleteSelection($metadata);
+        if ($copy->query->getMaxResults() === 0) { return 0; }
+
+        $work = $this->entityManager->getUnitOfWork();
+        if (!$allowStaleManagedState && ($work->size() !== 0 || $work->getScheduledEntityInsertions() !== []
+            || $work->getScheduledEntityUpdates() !== [] || $work->getScheduledEntityDeletions() !== []
+            || $work->getScheduledCollectionUpdates() !== [] || $work->getScheduledCollectionDeletions() !== [])) {
+            throw new LogicException('Bulk deletion requires an empty manager or allowStaleManagedState: true.');
+        }
+
+        $connection = $this->entityManager->getConnection();
+        $ownsTransaction = !$connection->isTransactionActive();
+        if ($ownsTransaction) { $connection->beginTransaction(); }
+        try {
+            // Array hydration converts scalar keys through their mapped DBAL types, including enums.
+            // Scalar hydration alone can leave physical values that cannot be rebound as public values.
+            $identifiers = $copy->query->getQuery()->getArrayResult();
+            $fields = $metadata->getIdentifierFieldNames();
+            $chunkSize = intdiv(self::BULK_DELETE_PARAMETER_LIMIT, count($fields));
+            $deletions = [];
+            foreach (array_chunk($identifiers, $chunkSize) as $chunk) {
+                $delete = $this->entityManager->createQueryBuilder()->delete(static::modelClass(), 'e');
+                $tuples = [];
+                $singleKeyParameters = [];
+                foreach ($chunk as $rowNumber => $identifier) {
+                    $components = [];
+                    foreach ($fields as $field) {
+                        $parameter = 'commonorm_bulk_'.$rowNumber.'_'.$field;
+                        $delete->setParameter($parameter, $identifier['commonorm_bulk_'.$field], $metadata->getTypeOfField($field));
+                        $components[] = 'e.'.$field.' = :'.$parameter;
+                        if (count($fields) === 1) { $singleKeyParameters[] = ':'.$parameter; }
+                    }
+                    $tuples[] = '('.implode(' AND ', $components).')';
+                }
+                $delete->where(count($fields) === 1
+                    ? 'e.'.$fields[0].' IN ('.implode(', ', $singleKeyParameters).')'
+                    : implode(' OR ', $tuples));
+                $statement = $delete->getQuery();
+                // Compile every generated predicate before the first write. Composite tuples must
+                // remain paired; separate IN lists would also delete unselected identifier pairs.
+                $statement->getSQL();
+                $deletions[] = $statement;
+            }
+            $removed = 0;
+            foreach ($deletions as $statement) { $removed += $statement->execute(); }
+            if ($ownsTransaction) { $connection->commit(); }
+            return $removed;
+        } catch (\Throwable $exception) {
+            if ($ownsTransaction && $connection->isTransactionActive()) { $connection->rollBack(); }
+            throw $exception;
+        }
+    }
+
+    /** Validate the supported bulk shape, then select complete scalar identifiers on this clone.
+     * Root-only ordering remains valid when fetched selections are removed. Owning to-one joins
+     * preserve one row per root; arbitrary/collection joins and aggregate selections do not have
+     * that guarantee and must fail before any write. Do not reuse this preparation for entity reads.
+     * @param ClassMetadata<T> $metadata Root mapping used to validate identifiers and ordering.
+     * @return void
+     * @throws LogicException If bounds, roots, keys, joins, selections, hints, or ordering are unsupported.
+     * @throws \Exception If joined metadata cannot be loaded.
+     */
+    private function prepareBulkDeleteSelection(ClassMetadata $metadata): void
+    {
+        $roots = $this->query->getDQLPart('from');
+        $limit = $this->query->getMaxResults();
+        if ($limit === null || $limit < 0 || $this->query->getFirstResult() < 0 || !str_starts_with($this->query->getDQL(), 'SELECT ')
+            || count($roots) !== 1 || !$roots[0] instanceof From || $roots[0]->getAlias() !== 'e'
+            || $roots[0]->getFrom() !== static::modelClass() || $roots[0]->getIndexBy() !== null
+            || !$metadata->isInheritanceTypeNone() || $this->query->getDQLPart('groupBy') !== []
+            || $this->query->getDQLPart('having') !== null || $this->query->getHints() !== []) {
+            throw new LogicException('Bulk deletion requires a nonnegative limit/offset and a single-root SELECT without grouping, indexing, inheritance, or query hints.');
+        }
+        $fields = $metadata->getIdentifierFieldNames();
+        if ($fields === [] || count($fields) > self::BULK_DELETE_PARAMETER_LIMIT) {
+            throw new LogicException('Bulk deletion requires a complete scalar identifier within the parameter budget.');
+        }
+        foreach ($fields as $field) {
+            if (!$metadata->hasField($field)) {
+                throw new LogicException('Bulk deletion does not support association-based identifiers.');
+            }
+        }
+
+        $aliases = ['e' => $metadata];
+        foreach ($this->query->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) {
+                if (!$join instanceof Join || $join->getIndexBy() !== null || !str_contains($join->getJoin(), '.')) {
+                    throw new LogicException('Bulk deletion supports only mapped owning to-one joins without indexing.');
+                }
+                $path = explode('.', $join->getJoin());
+                $parent = $aliases[$path[0]] ?? null;
+                if (count($path) !== 2 || $parent === null || !$parent->hasAssociation($path[1])
+                    || !$parent->getAssociationMapping($path[1])->isToOneOwningSide()) {
+                    throw new LogicException('Bulk deletion supports only mapped owning to-one joins without indexing.');
+                }
+                $aliases[$join->getAlias()] = $this->entityManager->getClassMetadata($parent->getAssociationTargetClass($path[1]));
+            }
+        }
+        foreach ($this->query->getDQLPart('select') as $selection) {
+            foreach ($selection->getParts() as $part) {
+                if (!isset($aliases[$part])) {
+                    throw new LogicException('Bulk deletion supports only root and joined-entity selections.');
+                }
+            }
+        }
+        $orderedFields = [];
+        foreach ($this->query->getDQLPart('orderBy') as $ordering) {
+            if (!$ordering instanceof OrderBy) { throw new LogicException('Bulk deletion requires explicit root-field ordering.'); }
+            foreach ($ordering->getParts() as $part) {
+                if (!preg_match('/^(?:e\.([A-Za-z_][A-Za-z0-9_]*)|IDENTITY\(e\.([A-Za-z_][A-Za-z0-9_]*)\)) (ASC|DESC)$/D', $part, $match)) {
+                    throw new LogicException('Bulk deletion requires explicit root-field ordering.');
+                }
+                if ($match[1] !== '') {
+                    if (!$metadata->hasField($match[1])) { throw new LogicException('Bulk deletion requires mapped root-field ordering.'); }
+                    $orderedFields[] = $match[1];
+                } elseif (!$metadata->hasAssociation($match[2]) || !$metadata->getAssociationMapping($match[2])->isToOneOwningSide()) {
+                    throw new LogicException('Bulk deletion requires mapped root-field ordering.');
+                }
+            }
+        }
+        $selections = [];
+        foreach ($fields as $field) {
+            $selections[] = 'e.'.$field.' AS commonorm_bulk_'.$field;
+            if (!in_array($field, $orderedFields, true)) { $this->query->addOrderBy('e.'.$field, 'ASC'); }
+        }
+        // Accepted joins cannot multiply roots. Dropping redundant DISTINCT also permits MySQL to
+        // order by root fields without adding payload columns to the identifier-only SELECT list.
+        $this->query->select(...$selections)->distinct(false);
     }
 
     /** Fetch the first match without changing the original query's limit.
