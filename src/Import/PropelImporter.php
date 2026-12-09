@@ -39,9 +39,11 @@ class PropelImporter
      * Database vendor defaults are inherited per table. Logical type casing and supported numeric
      * SQL spellings are normalized without passing raw SQL into the target mapping. Junction tables
      * stay explicit entities. Table-level index hints are reported and never applied to every index.
+     * Report source classes use explicit phpName or Propel's default underscore naming independently
+     * of target overrides; a missing source namespace leaves the previous class unqualified.
      * @param string $path Existing Propel schema.xml.
      * @param Configuration $configuration Destination for editable Doctrine mappings.
-     * @param array<string, string> $modelNames Optional table-name to PHP-model-name overrides.
+     * @param array<string, string> $modelNames Optional table-name to target PHP-model-name overrides; source report names remain original.
      * @return ImportResult Exact counts and the operator-facing migration assumption.
      * @throws InvalidArgumentException If any schema feature cannot be preserved or a mapping already exists.
      * @throws \RuntimeException If writing fails.
@@ -245,9 +247,16 @@ class PropelImporter
         $report = "# Propel import report\n\n".ImportResult::MIGRATION_NOTICE."\n\n"
             .'Imported '.count($tables).' tables, '.$columns.' columns, and '.$enums." ordinal enums.\n\n"
             ."## Model changes\n\n| Table | Previous Propel model | New concrete model |\n| --- | --- | --- |\n";
+        $sourceNamespace = $database->getAttribute('namespace');
         foreach ($tables as $table) {
             $tableName = $table->getAttribute('name');
-            $report .= '| '.$tableName.' | '.$database->getAttribute('namespace').'\\'.$table->getAttribute('phpName').' | '.$configuration->namespace.'\\entities\\'.$names[$tableName]." |\n";
+            $previousModel = $table->getAttribute('phpName');
+            if ($previousModel === '') {
+                // Propel lowercases each underscore-separated word; target renames are independent.
+                foreach (explode('_', $tableName) as $word) { $previousModel .= ucfirst(strtolower($word)); }
+            }
+            if ($sourceNamespace !== '') { $previousModel = $sourceNamespace.'\\'.$previousModel; }
+            $report .= '| '.$tableName.' | '.$previousModel.' | '.$configuration->namespace.'\\entities\\'.$names[$tableName]." |\n";
         }
         if ($notices !== []) {
             $report .= "\n## Import notices\n\n";

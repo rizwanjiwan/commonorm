@@ -43,6 +43,12 @@ The commonorm directory initially contained no project files or tests. Package t
 | Focused expanded import regressions, host PHP **8.6.0**, SQLite | **30 tests, 180 assertions; all passed** |
 | Full suite after physical integer override correction, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **216 tests, 6,955 assertions; all passed** |
 | Full non-MySQL suite after physical integer override correction, host PHP **8.6.0** | **192 tests, 1,847 assertions; all passed** |
+| Baseline at `ce21dad` before report source-name correction, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **216 tests, 6,955 assertions; all passed** |
+| Baseline at `ce21dad`, host PHP **8.6.0**, non-MySQL suite | **192 tests, 1,847 assertions; all passed** |
+| Focused report/import regressions, PHP **8.5.13** | **13 tests, 134 assertions; all passed** |
+| Focused report/import regressions, host PHP **8.6.0** | **13 tests, 134 assertions; all passed** |
+| Full suite after report source-name correction, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **224 tests, 7,075 assertions; all passed** |
+| Full non-MySQL suite after report source-name correction, host PHP **8.6.0** | **200 tests, 1,967 assertions; all passed** |
 | Additional isolated local MySQL image during development | **3 native MySQL tests, 2,306 assertions; passed** |
 | Composer manifest and lock validation | `composer validate --strict` passed |
 | Separate Composer consumer with runtime dependencies only, host PHP **8.6.0** | Installed commonorm through a path repository and commonpub from its VCS main revision; list/help worked before config; generated CLI proxy and model; created/validated schema; saved and queried a row; commonpub logging and freshness check passed |
@@ -132,6 +138,18 @@ Read-only original-schema checks passed under PHP **8.5.13** for four additional
 
 The focused and full results appear above. All **34 PHP documentation snippets** passed PHP **8.5.13** syntax checking; standalone method examples were placed inside a temporary class for parsing. All **42 local Markdown file/heading links** resolved. The complete suite required the documented test-only memory allowance adjustment; no runtime schema, comparison, query, or generator workaround was added.
 
+## Propel report source model names
+
+Work started from clean revision `ce21dad09a200d49d31f2af00bc00cc09ba768ad`. Both baselines passed before implementation. The first full baseline was interrupted by early test-container cleanup; a complete rerun passed before source changes. Eight new CLI cases first reproduced the missing source class name in the report.
+
+The report now derives an omitted `phpName` from Propel's default underscore rule and qualifies it with the source namespace when present. Each underscore-separated word is capitalized after lowercasing, while explicit `phpName` spelling remains intact. An absent source namespace produces an unqualified class name. This source identity is independent of target `--rename` choices. Existing target mappings and generated names keep their original behavior.
+
+Generic regressions cover namespaced/unqualified sources, implicit/explicit underscore naming, missing/explicit `phpName`, mixed-case table words, and target renames. They assert complete report rows, standard XML model names, generated concrete files, and `build --check`. The implementation stays in the existing report loop with no new dependency, naming abstraction, schema adjustment, or manually edited generated output.
+
+A PHP **8.5.13** read-only check imported the original **91-table** reference schema into a temporary project. It verified the three reported missing class names while independently renaming one target model, generated the complete model set, created/validated SQLite, passed freshness, and required an empty follow-up diff. The source was mounted read-only and retained its hash. No consuming-application database, source, or configuration was changed. Native MySQL coverage comes from the passing package suite, not this external SQLite check.
+
+Focused and full results appear above. Composer strict validation and whitespace checks passed, and **42 local Markdown file/heading links** resolved. The migration guide documents both report columns with a generic rename example.
+
 ## Delivery limits
 
-Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The expanded Propel importer changes remain uncommitted on `codex/propel-import-compatibility`, based on `74098bd`. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.
+Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The report source-name changes remain uncommitted on `codex/propel-report-model-names`, based on `ce21dad`. Earlier importer compatibility fixes are included in that baseline revision. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.

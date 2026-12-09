@@ -30,6 +30,16 @@ vendor/bin/commonorm propel:import generated/schema.xml \
 
 The importer preserves the source `phpName` values unless overridden. It writes **editable standard Doctrine XML**, then `build` supplies the replaceable PHP bases and creates concrete classes once. The import report maps old classes to new classes and lists application work still needed. It is a migration aid, not an automatic rewrite of application behavior.
 
+In `propel-import-report.md`, **Previous Propel model** always describes the source class. An explicit `phpName` keeps its spelling; when omitted, Propel's default underscore rule derives the name (`labels_visitors` becomes `LabelsVisitors`, and `labels_API_entries` becomes `LabelsApiEntries`). The source namespace is prepended when present. Without one, the report shows the unqualified class name. **New concrete model** uses the target name and configured namespace. A target `--rename` never changes the previous-class column.
+
+For a source namespace of `Example\Legacy`, importing `labels_visitors` without `phpName` and with `--rename=labels_visitors:AudienceLink` produces:
+
+| Table | Previous Propel model | New concrete model |
+| --- | --- | --- |
+| labels_visitors | Example\Legacy\LabelsVisitors | App\Database\entities\AudienceLink |
+
+The target namespace in this example is configured as `App\Database`. This report correction describes original source names; target generation keeps its existing naming rules.
+
 Imported features include all types, defaults, nullable/required fields, explicit names, keys, relationships, indexes, and MySQL vendor settings found in the example schema. Enum label order stays unchanged. `default` and `defaultValue` are both recognized. Unknown source features fail rather than being silently omitted. Inspect any rejection before extending the importer.
 
 Database-level MySQL engine/charset/collation values are inherited by each table, with per-table overrides. Supported logical type names are case-insensitive. Numeric declarations such as `int(11) unsigned`, `bigint(20) unsigned`, `float`, and `float unsigned` retain their numeric storage and unsigned options; physical FLOAT uses Doctrine `smallfloat`. `isCrossRef` tables become explicit entities with their composite identifiers, foreign keys, and additional fields preserved. Read [import compatibility](SCHEMA.md#propel-import-compatibility) for the supported forms and examples.

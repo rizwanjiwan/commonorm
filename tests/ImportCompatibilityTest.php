@@ -6,13 +6,82 @@ namespace Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use rizwanjiwan\commonorm\Configuration;
+use rizwanjiwan\commonorm\Console\Application;
 use rizwanjiwan\commonorm\Import\PropelImporter;
 use rizwanjiwan\commonorm\Mapping\MappingReader;
 use rizwanjiwan\commonorm\Mapping\Xml;
+use Symfony\Component\Console\Tester\CommandTester;
 
-/** Cover MySQL import boundaries without requiring a live server for mapping-level checks. */
+/** Cover source naming and MySQL import boundaries without requiring a live server. */
 class ImportCompatibilityTest extends PackageTestCase
 {
+    /** Exercise original report names with both accepted default-naming forms and target rename choices.
+     * @return iterable<string, array{string, bool, bool}> Source namespace, target renames, explicit underscore method.
+     */
+    public static function reportNamingCases(): iterable
+    {
+        yield 'namespaced defaults' => ['Example\\Legacy', false, false];
+        yield 'namespaced explicit underscore' => ['Example\\Legacy', false, true];
+        yield 'namespaced renamed defaults' => ['Example\\Legacy', true, false];
+        yield 'namespaced renamed explicit underscore' => ['Example\\Legacy', true, true];
+        yield 'unqualified defaults' => ['', false, false];
+        yield 'unqualified explicit underscore' => ['', false, true];
+        yield 'unqualified renamed defaults' => ['', true, false];
+        yield 'unqualified renamed explicit underscore' => ['', true, true];
+    }
+
+    /** Source names in the report describe Propel classes, while mappings and PHP use target names.
+     * Missing phpName values follow Propel's underscore rule, including lowercasing each word's
+     * remaining letters. Explicit names keep their spelling, and unqualified names gain no backslash.
+     * @param string $sourceNamespace Original Propel namespace, or empty when the attribute is omitted.
+     * @param bool $rename Whether to override all target names through the real CLI option.
+     * @param bool $explicitNaming Whether to declare the supported underscore naming method explicitly.
+     * @return void
+     * @throws \Exception If import, generation, or standard mapping validation fails.
+     */
+    #[DataProvider('reportNamingCases')]
+    public function testReportRetainsSourceNamesIndependentlyOfTargetRenames(string $sourceNamespace, bool $rename, bool $explicitNaming): void
+    {
+        $attributes = $sourceNamespace === '' ? '' : ' namespace="'.$sourceNamespace.'"';
+        if ($explicitNaming) { $attributes .= ' defaultPhpNamingMethod="underscore"'; }
+        $path = $this->configuration->root.'/source-names.xml';
+        file_put_contents($path, '<database name="default"'.$attributes.'>'
+            .'<table name="labels_visitors"><column name="id" type="INTEGER" primaryKey="true"/></table>'
+            .'<table name="labels_external_people"><column name="id" type="INTEGER" primaryKey="true"/></table>'
+            .'<table name="labels_API_entries"><column name="id" type="INTEGER" primaryKey="true"/></table>'
+            .'<table name="explicit_records" phpName="LegacyHTTPRecord"><column name="id" type="INTEGER" primaryKey="true"/></table>'
+            .'</database>');
+        $application = Application::create($this->configuration->root, $this->project);
+        $import = new CommandTester($application->find('propel:import'));
+        $arguments = ['schema' => $path];
+        if ($rename) {
+            $arguments['--rename'] = ['labels_visitors:AudienceLink', 'labels_external_people:ExternalAudience',
+                'labels_API_entries:ApiEntry', 'explicit_records:CurrentRecord'];
+        }
+        self::assertSame(0, $import->execute($arguments, ['interactive' => false]), $import->getDisplay());
+        $report = file_get_contents($this->configuration->root.'/propel-import-report.md');
+        $sourcePrefix = $sourceNamespace === '' ? '' : $sourceNamespace.'\\';
+        $targetPrefix = $this->configuration->namespace.'\\entities\\';
+        $targetNames = ['labels_visitors' => $rename ? 'AudienceLink' : 'LabelsVisitors',
+            'labels_external_people' => $rename ? 'ExternalAudience' : 'LabelsExternalPeople',
+            'labels_API_entries' => $rename ? 'ApiEntry' : 'LabelsAPIEntries',
+            'explicit_records' => $rename ? 'CurrentRecord' : 'LegacyHTTPRecord'];
+        foreach (['labels_visitors' => 'LabelsVisitors', 'labels_external_people' => 'LabelsExternalPeople',
+            'labels_API_entries' => 'LabelsApiEntries', 'explicit_records' => 'LegacyHTTPRecord'] as $table => $sourceName) {
+            self::assertStringContainsString('| '.$table.' | '.$sourcePrefix.$sourceName.' | '.$targetPrefix.$targetNames[$table].' |', $report);
+        }
+        // Reporting must not change the existing target-naming contract or generated file ownership.
+        foreach ((new MappingReader())->read($this->configuration) as $model) {
+            self::assertSame($targetPrefix.$targetNames[$model->table], $model->class);
+        }
+        $build = new CommandTester($application->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        foreach ($targetNames as $name) {
+            self::assertFileExists($this->configuration->sourceDirectory.'/entities/'.$name.'.php');
+        }
+        self::assertSame(0, $build->execute(['--check' => true]), $build->getDisplay());
+    }
+
     /** MySQL timestamp defaults are inferred only when the source context is known to use MySQL.
      * @param string $context Destination driver or source vendor marker.
      * @param bool $implicit Whether a required timestamp should inherit CURRENT_TIMESTAMP.
