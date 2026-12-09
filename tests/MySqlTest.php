@@ -295,6 +295,15 @@ class MySqlTest extends PackageTestCase
         foreach ([1 => 'Existing predicate', 2 => 'Existing predicate', 10 => 'Extra predicate', 20 => 'Other predicate'] as $id => $name) {
             $repository->save((new $class())->setId($id)->setName($name));
         }
+        // Execute a broad search-sized ID list on MySQL and verify its compact ORM binding.
+        $large = $repository->query()->filterById(range(1, 20000), $comparison::IN)->orderById()->limit(2);
+        self::assertCount(1, $large->boundParameters());
+        self::assertSame(4, $large->count());
+        self::assertCount(2, $large->find());
+        $excluded = clone $large;
+        $excluded->filterById(['1', '2'], $comparison::NOT_IN);
+        self::assertSame(10, $excluded->requireOne()->getId());
+        self::assertSame(1, $large->requireOne()->getId());
         foreach ([$comparison::IN, $comparison::NOT_IN] as $operator) {
             $query = $repository->query()->filterByName('Existing predicate')->orderById();
             $control = clone $query;

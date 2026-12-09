@@ -7,6 +7,7 @@ namespace rizwanjiwan\commonorm\Query;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query\Expr\Andx;
 use Doctrine\ORM\Query\Expr\Comparison as ExpressionComparison;
@@ -258,6 +259,8 @@ abstract class Query
     /** Validate a complete operand before adding its bound condition for a generated field expression.
      * Rejected operands leave predicates, bindings, parameter numbering, and active-group ownership
      * unchanged. Opening/replacing/closing a named group remains a separate caller-owned operation.
+     * Standard integer/text lists share one typed array parameter. Types requiring database-value
+     * conversion retain individual bindings so enums, dates, and custom types keep their behavior.
      * @param string $field Generated DQL expression; never request input.
      * @param mixed $value Scalar, homogeneous list, or null; LIKE/NOT_LIKE require a string pattern.
      * @param \BackedEnum $comparison Generated project enum or the package's closed comparison enum.
@@ -292,15 +295,28 @@ abstract class Query
                 }
                 $valueType = get_debug_type($item);
             }
-            // Binding also advances the counter and records group ownership. Do it only after
-            // every member has passed validation, so a late invalid member leaves no partial state.
-            $parameters = [];
-            foreach ($value as $item) {
-                $parameters[] = $this->bindValue($item, $type);
+            // Doctrine scans existing parameters when adding a binding. One parameter per ID
+            // makes large membership lists increasingly expensive before SQL even executes.
+            // Only bypass per-value conversion for standard types with compatible PHP values.
+            $arrayType = match (true) {
+                $valueType === 'int' && in_array($type, [Types::INTEGER, Types::SMALLINT], true) => ArrayParameterType::INTEGER,
+                in_array($valueType, ['int', 'string'], true) && $type === Types::BIGINT => ArrayParameterType::STRING,
+                $valueType === 'string' && in_array($type, [Types::STRING, Types::TEXT, Types::GUID], true) => ArrayParameterType::STRING,
+                $valueType === 'string' && $type === Types::ASCII_STRING => ArrayParameterType::ASCII,
+                default => null,
+            };
+            // Validate the complete list before consuming a parameter number or group ownership.
+            if ($value === []) {
+                $condition = $comparison === Comparison::IN ? '1 = 0' : '1 = 1';
+            } elseif ($arrayType !== null) {
+                $condition = $field.' '.$comparison->value.' ('.$this->bindValue($value, $arrayType).')';
+            } else {
+                $parameters = [];
+                foreach ($value as $item) {
+                    $parameters[] = $this->bindValue($item, $type);
+                }
+                $condition = $field.' '.$comparison->value.' ('.implode(', ', $parameters).')';
             }
-            $condition = $parameters === []
-                ? ($comparison === Comparison::IN ? '1 = 0' : '1 = 1')
-                : $field.' '.$comparison->value.' ('.implode(', ', $parameters).')';
         } else {
             if (is_array($value) && !in_array($type, ['json', 'simple_array'], true)) {
                 throw new InvalidArgumentException('Lists require IN or NOT_IN.');

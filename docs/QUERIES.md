@@ -65,6 +65,8 @@ These value rules describe scalar columns. JSON and simple-array fields accept a
 
 Values are bound through Doctrine. They are not inserted into SQL strings. Generated signatures and list validation reject incompatible values. Scalar columns require `IN` or `NOT_IN` when given a list; associative arrays and lists containing null or mixed value types are rejected.
 
+Standard integer and text membership lists use one typed Doctrine array parameter. This avoids repeated scans of the parameter collection when a search returns thousands of IDs. BIGINT lists retain string binding so values outside PHP's integer range are not truncated. Dates, ordinal enums, and other types requiring conversion retain individual typed bindings. Empty lists do not add parameters.
+
 Each filter validates the complete operand before adding any bindings or conditions. A rejected list leaves existing predicates, bindings, parameter numbering, and named-group parameter ownership intact. BIGINT filters accept individual `int|string` values, but one membership list must still use a single PHP type: `[1, '2']` is rejected; `[1, 2]` and `['1', '2']` are valid.
 
 For a generated model whose `id` maps to BIGINT:

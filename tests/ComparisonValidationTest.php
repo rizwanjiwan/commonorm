@@ -358,6 +358,51 @@ class ComparisonValidationTest extends PackageTestCase
         self::assertCount(1, $query->boundParameters());
     }
 
+    /** Large ID lists use one binding while real execution still respects limits and exclusions.
+     * @return void
+     * @throws \Exception If binding, cloning, or executing the native SQLite query fails.
+     */
+    public function testLargeMembershipListsUseOneBindingAndPreserveResults(): void
+    {
+        $class = $this->generated('entities\\ComparisonRecord');
+        $comparison = $this->generated('Comparison');
+        $ids = range(1, 20000);
+        $query = $class::getRepository()->query()->filterById($ids, $comparison::IN)->orderById()->limit(2);
+        self::assertCount(1, $query->boundParameters());
+        self::assertSame($ids, $query->boundParameters()->first()->getValue());
+        self::assertSame(\Doctrine\DBAL\ArrayParameterType::STRING, $query->boundParameters()->first()->getType());
+        self::assertSame([1, 2], $this->ids($query->find()));
+        self::assertSame(4, $query->count());
+        $copy = clone $query;
+        $copy->filterById([1, 2], $comparison::NOT_IN);
+        self::assertSame([10, 20], $this->ids($copy->find()));
+        self::assertSame([1, 2], $this->ids($query->find()));
+    }
+
+    /** Replacing or clearing list-bearing groups removes their array bindings without altering clones.
+     * @return void
+     * @throws \Exception If group replacement, cloning, or query execution fails.
+     */
+    public function testArrayBindingsRetainGroupOwnershipAndLargeBigintStrings(): void
+    {
+        $class = $this->generated('entities\\ComparisonRecord');
+        $comparison = $this->generated('Comparison');
+        $query = $class::getRepository()->query()->filterByName('Existing predicate')->orderById();
+        $query->beginSelection()->filterById(['1', '2'], $comparison::IN)->finishSelection();
+        $copy = clone $query;
+        $query->beginSelection()->filterByName(['Extra predicate', "Unknown') OR 1=1 --"], $comparison::IN)->finishSelection();
+        self::assertCount(2, $query->boundParameters());
+        self::assertSame([], $query->find());
+        self::assertSame([1, 2], $this->ids($copy->find()));
+        $query->clearSelection();
+        self::assertCount(1, $query->boundParameters());
+        self::assertSame([1, 2], $this->ids($query->find()));
+        $query->filterById(['9223372036854775808', '18446744073709551615'], $comparison::IN);
+        $parameter = $query->boundParameters()->last();
+        self::assertSame(['9223372036854775808', '18446744073709551615'], $parameter->getValue());
+        self::assertSame(\Doctrine\DBAL\ArrayParameterType::STRING, $parameter->getType());
+    }
+
     /** Read the generated model IDs for independently specified result expectations.
      * @param list<object> $models Ordered generated comparison records.
      * @return list<int|string> Public BIGINT identifiers in query order.

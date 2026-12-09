@@ -116,6 +116,30 @@ PHP, file_get_contents($queryPath)));
         self::assertSame([0, 1, 0], Scope::manager()->getConnection()->fetchFirstColumn('SELECT is_deleted FROM users ORDER BY id'));
     }
 
+    /** Integer arrays bind once while enum and date arrays retain their per-value conversion.
+     * @return void
+     * @throws \Exception If generated list binding or native SQLite execution fails.
+     */
+    public function testIntegerArraysAndConvertedMembershipLists(): void
+    {
+        $queryClass = $this->generated('query\\UserQuery');
+        $comparison = $this->generated('Comparison');
+        $class = $this->generated('entities\\User');
+        $query = $queryClass::create()->filterById(range(1, 20000), $comparison::IN);
+        $builder = (new \ReflectionProperty(\rizwanjiwan\commonorm\Query\Query::class, 'query'))->getValue($query);
+        self::assertCount(1, $builder->getParameters());
+        self::assertSame(\Doctrine\DBAL\ArrayParameterType::INTEGER, $builder->getParameters()->first()->getType());
+        self::assertSame(3, $query->count());
+        self::assertSame(2, $queryClass::create()->filterByIsDeleted([$class::IS_DELETED_FALSE], $comparison::IN)->count());
+        self::assertSame(1, $queryClass::create()->filterByIsDeleted([$class::IS_DELETED_FALSE], $comparison::NOT_IN)->count());
+        $dates = [new DateTimeImmutable('2026-01-01 12:34:56.123456'), new DateTimeImmutable('2026-01-03 12:34:56.123456')];
+        $dated = $queryClass::create()->filterByCreated($dates, $comparison::IN)->orderById();
+        $builder = (new \ReflectionProperty(\rizwanjiwan\commonorm\Query\Query::class, 'query'))->getValue($dated);
+        self::assertCount(2, $builder->getParameters());
+        self::assertSame(2, $dated->count());
+        self::assertSame('Bob', $queryClass::create()->filterByCreated($dates, $comparison::NOT_IN)->requireOne()->getName());
+    }
+
     /** Keep replacement groups, clones, and existing AND filters independent.
      * @return void
      * @throws \Exception If search composition fails.
