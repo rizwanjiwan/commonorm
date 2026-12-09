@@ -79,6 +79,8 @@ vendor/bin/commonorm build --check
 
 Runtime implementations stay in the installed package. Project classes contain the explicit model API and generated registrations. Rebuilding replaces marked generated files and preserves all concrete classes. Existing unmarked files at generated destinations are rejected. Renaming/removing models also requires reviewing old concrete classes and removing obsolete generated files; the generator does not delete application files.
 
+Generated scalar relationship setters use `Scope::reference()`: ordinary identifiers stay lazy; association-based identifiers use Doctrine `find()` to preserve typed associations. Consumers that call `EntityManager::getReference()` directly for those targets must also update their callers. See [reference behavior and consumer upgrade steps](docs/REFERENCES.md) for queries, missing rows, and deeper-identifier limits.
+
 Mapped properties live on non-abstract generated bases. Standard XML maps the **concrete entity** and its inherited properties. There is no second generated XML source or duplicated attribute mapping.
 
 ## Application bootstrap and queries

@@ -8,6 +8,8 @@ This guide starts with an application that still uses Propel. Install the reusab
 
 Keep the old schema, migration files, migration bookkeeping, and handwritten models available for reference. Take the normal backup used for a database migration. Run the application's existing tests before changing its persistence code. Work against an owned development/test database while validating the import.
 
+For an existing commonorm installation, see [association-identifier reference upgrades](REFERENCES.md#5-consumer-upgrade-and-regeneration). Updating the package and rebuilding bases does not rewrite handwritten `EntityManager::getReference()` calls.
+
 ## 2. Install and import structure
 
 Install the local Composer package as described in the root README, then:

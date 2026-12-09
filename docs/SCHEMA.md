@@ -125,7 +125,7 @@ Derived identifier that is also a foreign key:
 </one-to-one>
 ```
 
-The importer correctly uses one-to-one when a foreign key is the sole primary key. Derived identifiers may themselves be referenced by another owning relationship.
+The importer correctly uses one-to-one when a foreign key is the sole primary key. Derived identifiers may themselves be referenced by another owning relationship. Generated scalar setters resolve association-identified targets through `Scope::reference()`, which uses Doctrine `find()` to preserve typed entity properties. Review [reference queries, missing-row behavior, and deeper-identifier limits](REFERENCES.md) before using raw Doctrine `getReference()` in handwritten callers.
 
 ### Generated composite identifiers
 

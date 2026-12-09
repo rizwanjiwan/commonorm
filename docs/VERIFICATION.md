@@ -1,6 +1,6 @@
 # Verification record
 
-Verified on **2026-12-08**. This records reusable package behavior. Consuming applications require their own integration checks.
+Verified through **2026-12-09**. This records reusable package behavior. Consuming applications require their own integration checks.
 
 ## Starting point
 
@@ -180,3 +180,25 @@ Focused and full results appear above. Composer strict validation and whitespace
 ## Delivery limits
 
 Package checks do not establish a consuming application's cutover, browser behavior, or production migrations. The report source-name changes remain uncommitted on `codex/propel-report-model-names`, based on `ce21dad`. Earlier importer compatibility fixes are included in that baseline revision. Existing consuming repositories were not edited. SQLite requires global uniqueness of the generated integer; initial DBAL inserts require reloading before ORM-managed updates/removal. Legacy tables retain their native ID reuse policy, and DBAL does not distinguish the `AUTOINCREMENT` keyword during schema introspection. Review actual DDL where non-reuse is required. The generator's supported mapping subset and other SQLite differences are documented in `SCHEMA.md`; unsupported generation features fail explicitly. Collection identifier-window pagination still requires a single-column root identifier.
+
+## Association-based identifier references (2026-12-09)
+
+The independent `Owner`, `Profile`, `Detail`, and `Entry` XML fixtures reproduce the cold-manager scalar-setter failure after ORM fixture persistence, flush, and clear. Before the runtime fix, all six integer/smallint/string/GUID/BIGINT cases raised `TypeError` in Doctrine's native proxy identifier assignment. A separate direct `EntityManager::getReference(Profile::class, 17)` probe reproduces the same failure on ORM **3.8.0**, without going through a generated scalar setter.
+
+| Check | Result |
+| --- | --- |
+| Baseline, host PHP **8.6.0**, non-MySQL suite | **206 tests, 1,986 assertions; passed** |
+| Baseline, Docker PHP **8.5.13**, SQLite and MySQL **8.4.13** | **234 tests, 7,109 assertions; passed** |
+| Full non-MySQL suite after reference handling and warm-proxy coverage, host PHP **8.6.0** | **230 tests, 2,261 assertions; passed** |
+| Full Docker suite after reference handling and warm-proxy coverage, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13**, ORM **3.8.0** | **282 tests, 7,659 assertions; passed** |
+| Final focused SQLite/MySQL reference suite after strengthening deeper fixture creation to use ORM persistence, PHP **8.5.13** | **48 tests, 550 assertions; passed** |
+| Generation freshness after both one-level and deeper reference/persistence round trips, all six identifier cases, both databases | **Passed** |
+| PHP syntax for changed library/test files and all **3** new PHP guide snippets; relative links in changed guides; `git diff --check` | **Passed** |
+
+The package test memory limit remains **384M**. Full-suite observed memory was **161 MB** on the host and **265 MB** in Docker; the final focused Docker suite used **38 MB**. PHP **8.5.4** was not available in this environment; no result is claimed on that exact patch version.
+
+The tests verify cold and warm managers, native lazy objects, already hydrated but uninitialized derived proxies, explicit manager injection without rebinding scope, null assignment without bootstrap, closed-manager rejection, stable identity, generated scalar getter/setter round trips, child persistence/reload, missing parents, unchanged associations after lookup failure, ordinary zero-query references, actual query counts, enabled foreign keys, and the case where a row is deleted after its proxy entered the identity map. Only unique opted-in `commonorm_test_...` databases are created/dropped.
+
+Existing two-level derived parents resolve and accept persisted children; fetch-joined child reload passes across the full identifier matrix on both databases. The final fixture also proves staged ORM creation of those parent rows. A separate cold lazy-reload probe still fails inside Doctrine 3.8.0 `UnitOfWork` with `Object of class ...Owner could not be converted to string`; this remains an upstream limit, not a passing lazy-reload claim. See [reference behavior and consumer steps](REFERENCES.md) for the supported fetch-joined path and upstream issue/fix links.
+
+No consuming application source, schema, configuration, or database was changed. The birthday column remains a string. Package changes are uncommitted on `codex/association-id-references`; this record does not claim publication, application integration, or deployment.
