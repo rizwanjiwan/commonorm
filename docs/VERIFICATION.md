@@ -91,7 +91,17 @@ particular deployment's certificate paths, permissions, or negotiated TLS sessio
 
 ## Query guide checks
 
-All **27 PHP snippets** in the current `QUERIES.md` passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **42 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
+All **27 PHP snippets** in the earlier `QUERIES.md` revision passed syntax parsing on **PHP 8.5.13**. Its complete compound-query class was previously extracted verbatim from Markdown and executed against models scaffolded with `model:create` and generated with `build`. `orm:schema-tool:create` created the owned SQLite schema. Checks covered both joined AND branches, the outer tenant restriction, replacement/clearing, independent clones, and `build --check` after installing the concrete query. Earlier concrete query/repository examples were also executed on PHP 8.5.13 and PHP 8.6.0. All **42 local Markdown file/heading links** across the README, package instructions, documentation, and fixture provenance resolved.
+
+## Scalar existence checks
+
+Before the existence-query change, `composer test -- --exclude-group mysql` passed **238 tests / 2,332 assertions** on host PHP **8.6.0**. New independent regression fixtures first reproduced entity hydration and full-column selection in the old `findOne()` implementation.
+
+After the change, the same host command passed **257 tests / 2,780 assertions**, using SQLite **3.54.1**. The opted-in MySQL existence tests passed **18 tests / 444 assertions** on PHP **8.5.13** and MySQL **8.4.13**. The complete documented `docker compose run --build --rm php` passed **329 tests / 8,703 assertions** on PHP **8.5.13**, SQLite **3.46.1**, and MySQL **8.4.13**. PHPUnit was **12.5.48**. The existing **384 MB test-only memory limit** was unchanged; the full Docker run used **289 MB**, and the host run used **171 MB**. Composer strict validation and whitespace checks passed.
+
+The existence regressions compare results with `findOne()` before clearing the identity map. Each valid existence call must then execute exactly one SELECT, select only scalar identifier columns, return at most one row, leave no managed entities, and dispatch no `postLoad` event. Coverage includes zero identifiers, true/false results, fetched and nullable associations, duplicate-producing joins, ordinary/distinct/collection offset boundaries, composite and nested derived identifiers, enum/date list conversion, named-group replacement, independent clones, source-query preservation, and the existing unfinished-group failure before SQL. Existing compound-query tests additionally exercise scalar existence over joined AND branches inside a named OR group.
+
+The tests use generated package fixtures and uniquely owned `commonorm_test_...` MySQL databases. No package test databases remained after validation. These results do not establish consuming-application integration or deployment.
 
 ## Compound-condition checks
 

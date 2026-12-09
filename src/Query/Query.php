@@ -136,11 +136,29 @@ abstract class Query
         return $this->findOne() ?? throw new \UnexpectedValueException('No '.static::modelClass().' matched the query.');
     }
 
-    /** Test for a match without loading the entire result set.
-     * @return bool Whether at least one model exists.
-     * @throws \Exception If execution fails.
+    /** Test for a match with one scalar SELECT and no entity hydration or collection paginator.
+     * Like findOne(), this replaces any limit (including zero) with one and retains the offset.
+     * Collection pagination offsets count distinct root identifiers; ordinary reads retain their
+     * SQL-row offset policy. Ordering is omitted only on the clone because it cannot change whether
+     * a row remains after that offset. Filters, joins, bindings, and the source query stay intact.
+     * @return bool Whether at least one matching row remains after the retained offset.
+     * @throws LogicException If an OR group is unfinished.
+     * @throws \Exception If metadata loading, parameter conversion, or query execution fails.
      */
-    public function exists(): bool { return $this->findOne() !== null; }
+    public function exists(): bool
+    {
+        $copy = clone $this;
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        $fields = [];
+        foreach ($metadata->getIdentifierFieldNames() as $field) {
+            $fields[] = $metadata->hasAssociation($field) ? 'IDENTITY(e.'.$field.')' : 'e.'.$field;
+        }
+        // Selecting keys rather than a constant preserves DISTINCT offsets, including composite
+        // and derived identifiers. Replacing all fetch selections also prevents related hydration.
+        $copy->query->select(...$fields)->setMaxResults(1)->resetDQLPart('orderBy');
+        if ($copy->joinsCollection) { $copy->query->distinct(); }
+        return $copy->query->getQuery()->getScalarResult() !== [];
+    }
 
     /** Count matching models independently of any prior limit or page.
      * @return int Matching model count.

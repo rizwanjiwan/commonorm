@@ -225,12 +225,22 @@ The default direction is `ASC`. The ID term provides a stable tie-breaker for eq
 | `find()` | A `list<User>`, possibly empty; respects an explicit limit |
 | `findOne()` | First `User` or null; applies a one-row limit on a clone |
 | `requireOne()` | First matching `User`; throws `UnexpectedValueException` when none match |
-| `exists()` | Boolean based on `findOne()`; can hydrate one entity |
+| `exists()` | Boolean from one scalar SELECT, limited to one row; loads no entities |
 | `count()` | Integer count of matches, ignoring ordering and limits on a clone |
 | `paginate($page, $pageSize)` | A typed `Page<User>` with results and total count |
 | `delete()` | Number of matching root models removed through Doctrine, followed by one flush |
 
 `requireOne()` does not assert that exactly one row matches. Use ordering when the choice of first row matters. Query construction and filter chaining do not fetch results; execution methods can surface Doctrine/database errors.
+
+Use `exists()` when only presence matters:
+
+```php
+$hasUser = UserQuery::create($manager)->filterByEmail($email)->exists();
+```
+
+It selects only scalar identifier columns, including all components of a composite key or the foreign key of an association-based identifier. It retains filters, joins, typed bindings, and completed named groups. Fetch joins do not load related entities during this check. No entity becomes managed and no `postLoad` event runs.
+
+Like `findOne()`, `exists()` applies its own one-row limit even when the source has `limit(0)`. It retains an offset set by a concrete query. With ordinary joins, that offset skips SQL rows; `distinct()` skips distinct root rows, and `withCollectionPagination()` skips distinct root identifiers. The check executes directly without the collection paginator. Ordering is omitted on the execution clone because changing row order cannot affect whether any row remains after the offset. The source query's ordering, offset, limit, selections, and bindings stay unchanged. An unfinished named group raises the existing `LogicException` before SQL executes.
 
 For composite identifiers, the current count implementation loads distinct scalar identifier rows and counts them in PHP. Account for that cost in large specialized queries.
 
@@ -272,7 +282,7 @@ $all = $query->paginate(0, 25, PaginationMode::PROPEL);
 
 Choose the policy when translating a frontend request. The library does not silently change existing strict callers. Neither policy changes the original query's limit.
 
-Use `limit($maximum)` to limit `find()`, and `limit(null)` to clear that limit. Negative limits are rejected. `count()` ignores a prior limit, `findOne()` uses its own one-row limit, and `paginate()` uses its requested page size. These methods preserve the original query's limit. An unlimited `find()` loads all matches; it is not a streaming or batching API.
+Use `limit($maximum)` to limit `find()`, and `limit(null)` to clear that limit. Negative limits are rejected. `count()` ignores a prior limit, `findOne()` and `exists()` use their own one-row limit, and `paginate()` uses its requested page size. These methods preserve the original query's limit. An unlimited `find()` loads all matches; it is not a streaming or batching API.
 
 Query objects are mutable. Clone a completed query when deriving independent searches:
 
@@ -322,7 +332,7 @@ $page = $query->withCollectionPagination()->paginate(1, 25);
 $export = $query->find(); // Still unlimited; roots are hydrated once each.
 ```
 
-`withCollectionPagination()` uses Doctrine ORM's `OffsetPaginator` and `Window` for limited reads, including `findOne()`, and its root count for pagination. A concrete query may set the protected `$joinsCollection` flag when adding a known multiplying join. `withCollectionPagination(false)` restores direct SQL limits. This option can require additional identifier-selection SQL. It requires a single-column root identifier; Doctrine's collection paginator does not support composite roots. For composite roots, prefer `distinct()` with a root-only selection or write a specialized repository query. Ordering by child values can be ambiguous; define and test the intended root order in the application.
+`withCollectionPagination()` uses Doctrine ORM's `OffsetPaginator` and `Window` for limited entity reads, including `findOne()`, and its root count for pagination. `exists()` instead uses one scalar SELECT over distinct root identifiers and never invokes that paginator. A concrete query may set the protected `$joinsCollection` flag when adding a known multiplying join. `withCollectionPagination(false)` restores direct SQL limits. Collection pagination can require additional identifier-selection SQL. Its entity-loading path requires a single-column root identifier; Doctrine's collection paginator does not support composite roots. For composite roots, prefer `distinct()` with a root-only selection or write a specialized repository query. Ordering by child values can be ambiguous; define and test the intended root order in the application.
 
 ## Deleting query results
 

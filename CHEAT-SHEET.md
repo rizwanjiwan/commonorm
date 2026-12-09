@@ -97,6 +97,19 @@ $savedUser = UserQuery::create($manager)->filterByEmail('ada@example.test')->fin
 Entities use repositories for saving and deleting. For more filters, ordering,
 pagination, and worker manager lifecycle, see [queries](docs/QUERIES.md).
 
+### 1.5 Check whether a matching row exists
+
+```php
+$hasUser = UserQuery::create($manager)->filterByEmail('ada@example.test')->exists();
+```
+
+`exists()` runs one scalar SELECT limited to one row. It loads no entities and
+does not run `postLoad`. It retains filters, joins, typed bindings, and named
+groups. Like `findOne()`, it overrides any existing limit, including `limit(0)`,
+on a clone. A concrete query's offset remains effective; collection pagination
+counts distinct roots without invoking the entity paginator. The source query
+keeps its ordering, offset, and limit. See [result behavior](docs/QUERIES.md#ordering-and-results).
+
 ## 2. Build and run migrations
 
 Migration files normally live in `migrations/`. Both SQL and PHP versions use the

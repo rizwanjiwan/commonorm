@@ -107,11 +107,14 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
 | `UserQuery::create()->filterByEmail($email)->delete()` | Same typed query shape; selects models and removes through Doctrine, then flushes once |
+| `UserQuery::create()->filterByEmail($email)->exists()` | Same typed query shape; one scalar SELECT with no entity loading or `postLoad` event |
 | `UserTableMap::COL_IS_DELETED_FALSE` | `User::IS_DELETED_FALSE` |
 | `Criteria::GREATER_EQUAL` | Generated project `Comparison::GREATER_EQUAL` |
 | `Criteria::DESC` | Generated project `SortDirection::DESC` |
 | `getCreated('Y-m-d')` | `getCreated()?->format('Y-m-d')` at the presentation boundary |
 | `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
+
+Use `exists()` for a boolean presence check. It retains criteria and typed bindings, overrides any existing limit (including zero), and leaves the source query unchanged. A concrete query's offset still applies: ordinary joins skip SQL rows, while `distinct()` and collection pagination skip distinct roots. The check omits ordering only on its clone and bypasses the collection paginator. Earlier commonorm versions delegated to `findOne()` and could run `postLoad`; callers that need a loaded model or its load hooks must use `findOne()` or `requireOne()`. See [existence checks](QUERIES.md#ordering-and-results).
 
 Named filters and sort methods remain familiar:
 

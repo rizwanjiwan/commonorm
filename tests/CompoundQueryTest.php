@@ -27,6 +27,10 @@ class CompoundQueryTest extends CheckpointTestCase
         self::assertSame(['primary-match', 'secondary-match'], $this->names($before->find()));
         self::assertSame(['primary-match', 'secondary-match'], $this->names($after->find()));
         self::assertSame(2, $after->count());
+        self::assertTrue($before->exists());
+        self::assertTrue($after->exists());
+        self::assertFalse($class::create()->filterByTenantId(2)
+            ->filterByCheckpointAge(['Done'], $cutoff)->exists());
     }
 
     /** Replacing/clearing a compound group removes its bindings without changing other restrictions.
@@ -182,6 +186,7 @@ class CompoundQueryTest extends CheckpointTestCase
         $this->expectException(\LogicException::class);
         match ($operation) {
             'find' => $query->find(),
+            'exists' => $query->exists(),
             'count' => $query->count(),
             'paginate' => $query->paginate(1, 10),
             'clone' => clone $query,
@@ -194,6 +199,7 @@ class CompoundQueryTest extends CheckpointTestCase
     public static function unfinishedOperations(): iterable
     {
         yield 'find' => ['find'];
+        yield 'exists' => ['exists'];
         yield 'count' => ['count'];
         yield 'paginate' => ['paginate'];
         yield 'clone' => ['clone'];
