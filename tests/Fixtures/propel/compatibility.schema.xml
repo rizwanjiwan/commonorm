@@ -22,7 +22,7 @@
     <column name="signed_count" type="integer" sqlType="int(11)" default="0" required="true"/>
     <column name="enabled" type="boolean" default="false" required="true"/>
     <column name="amount" type="decimal" size="10" scale="2" defaultValue="12.50" required="true"/>
-    <column name="created" type="timestamp" required="true"/>
+    <column name="created" type="timestamp" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="authors" phpName="Author"><reference local="author_id" foreign="id"/></foreign-key>
     <index name="created"><index-column name="created"/></index>
     <index name="title_created"><index-column name="title"/><index-column name="created"/></index>
@@ -46,7 +46,7 @@
     <column name="document_id" type="integer" sqlType="int(11) unsigned" primaryKey="true" required="true"/>
     <column name="label_id" type="integer" sqlType="int(11) unsigned" primaryKey="true" required="true"/>
     <column name="weight" type="integer" default="1" required="true"/>
-    <column name="created" type="timestamp" required="true"/>
+    <column name="created" type="timestamp" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="documents" phpName="Document"><reference local="document_id" foreign="id"/></foreign-key>
     <foreign-key foreignTable="labels" phpName="Label"><reference local="label_id" foreign="id"/></foreign-key>
   </table>

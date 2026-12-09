@@ -229,7 +229,7 @@ class ExtendedPropelImportTest extends PackageTestCase
             self::assertSame($overrides ? 'MyISAM' : 'InnoDB', $options['engine']);
             self::assertSame($overrides ? 'latin1' : 'utf8mb4', $options['charset']);
             self::assertSame($overrides ? 'latin1_bin' : 'utf8mb4_unicode_ci', $options['collation']);
-            self::assertSame('CURRENT_TIMESTAMP', $model->fieldByColumn('created')->options['default']);
+            self::assertArrayNotHasKey('default', $model->fieldByColumn('created')->options);
         }
         self::assertTrue($handler->hasRecordThatContains('Index_type=FULLTEXT', Level::Info));
         self::assertStringContainsString('table-level hint does not change index types', file_get_contents($configuration->root.'/propel-import-report.md'));
@@ -295,6 +295,9 @@ class ExtendedPropelImportTest extends PackageTestCase
         yield 'string to integer override' => ['<database name="default"><table name="a"><column name="id" type="VARCHAR" sqlType="int unsigned" primaryKey="true"/></table></database>', 'SQL type'];
         yield 'enum to integer override' => ['<database name="default"><table name="a"><column name="id" type="enum" valueSet="Draft,Submitted" sqlType="bigint" primaryKey="true"/></table></database>', 'SQL type'];
         yield 'float to integer override' => ['<database name="default"><table name="a"><column name="id" type="FLOAT" sqlType="int" primaryKey="true"/></table></database>', 'SQL type'];
+        yield 'temporal precision is unsupported' => ['<database name="default"><table name="a"><column name="id" type="INTEGER" primaryKey="true"/><column name="created" type="TIMESTAMP" sqlType="datetime(6)"/></table></database>', 'SQL type'];
+        yield 'temporal SQL fragments are unsupported' => ['<database name="default"><table name="a"><column name="id" type="INTEGER" primaryKey="true"/><column name="created" type="TIMESTAMP" sqlType="timestamp DEFAULT CURRENT_TIMESTAMP"/></table></database>', 'SQL type'];
+        yield 'unrelated temporal override' => ['<database name="default"><table name="a"><column name="id" type="INTEGER" primaryKey="true"/><column name="created" type="VARCHAR" sqlType="datetime"/></table></database>', 'SQL type'];
         yield 'unknown lowercase enum default' => ['<database name="default"><table name="a"><column name="id" type="INTEGER" primaryKey="true"/><column name="state" type="enum" valueSet="Draft,Submitted" default="Unknown"/></table></database>', 'enum default'];
         yield 'invalid junction flag' => ['<database name="default"><table name="a" isCrossRef="perhaps"><column name="id" type="INTEGER" primaryKey="true"/></table></database>', 'isCrossRef'];
     }

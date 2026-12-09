@@ -231,11 +231,21 @@ These SQLite SQL migrations are specific to SQLite; generate and review MySQL SQ
 
 Use one entity `<options>` container when combining these with accessor options. MySQL index names are retained. SQLite adds a table prefix because index names are database-wide and reports the FULLTEXT substitution.
 
-Propel `LONGVARCHAR` imports as `text` with length 65535, preserving MySQL `TEXT`. `CLOB` imports with length 4294967295, preserving MySQL `LONGTEXT`. `TIMESTAMP` imports as `commonorm_timestamp`, preserving the physical MySQL type. The SQLite timestamp converter retains microseconds. Date formatting and timezone normalization remain application concerns.
+Propel `LONGVARCHAR` imports as `text` with length 65535, preserving MySQL `TEXT`. `CLOB` imports with length 4294967295, preserving MySQL `LONGTEXT`. Logical Propel `TIMESTAMP` describes a date/time value; it does not prove whether older migrations created physical MySQL `DATETIME` or `TIMESTAMP`. Explicit `sqlType="DATETIME"` selects `datetime_immutable`; explicit `sqlType="TIMESTAMP"` selects `commonorm_timestamp`. Both overrides are supported for logical `DATETIME` and `TIMESTAMP`, with case and surrounding whitespace normalized. Unsupported precision/modifiers fail explicitly. Without a physical override, logical `TIMESTAMP` retains a provisional `commonorm_timestamp` translation and emits a column-specific report/logger notice. Check existing DDL before using it as a production mapping. The SQLite timestamp converter retains microseconds. Date formatting and timezone normalization remain application concerns.
 
-For MySQL source context, a required `TIMESTAMP` with no explicit default imports with `<option name="default">CURRENT_TIMESTAMP</option>`, matching Propel's MySQL DDL. Explicit `default`/`defaultValue` takes precedence; nullable timestamps gain no inferred default. These are schema defaults. Generated entity insertion still requires deliberate timestamp assignment because ORM inserts can supply null instead of omitting the column.
+Temporal defaults are imported only when explicitly supplied through `default` or `defaultValue`. Requiredness never implies `CURRENT_TIMESTAMP`, even with MySQL driver/vendor context or an explicit physical `TIMESTAMP`. Missing temporal defaults produce a report/logger notice because old migrations may have supplied behavior absent from XML. Explicit `CURRENT_TIMESTAMP` remains a schema default; ORM inserts can supply null instead of omitting a column, so generated entities still need deliberate timestamp assignment.
 
-MySQL context is established by the configured `pdo_mysql` driver or MySQL vendor settings on the database or table. Vendor settings preserve MySQL source semantics even when importing for SQLite tests. Without those hints, the importer does not infer MySQL-only defaults or names. When a MySQL source schema has no vendor hints, import with its MySQL connection configuration before adapting the mappings for another database.
+MySQL context is established by the configured `pdo_mysql` driver or MySQL vendor settings on the database or table. Vendor settings preserve MySQL source semantics even when importing for SQLite tests. Without those hints, the importer does not infer MySQL-only names. Temporal defaults are never inferred in either context. When a MySQL source schema has no vendor hints, import with its MySQL connection configuration before adapting the mappings for another database.
+
+For example, this source definition explicitly preserves required physical DATETIME without a default:
+
+```xml
+<column name="created" type="TIMESTAMP" sqlType="DATETIME" required="true"/>
+```
+
+Its Doctrine field uses `type="datetime_immutable" nullable="false"` with no default option. A nullable physical DATETIME uses `nullable="true"`; MySQL may render its absent default as `DEFAULT NULL`. A genuine physical TIMESTAMP uses `commonorm_timestamp`. Do not replace all timestamps with datetimes: existing databases can contain both.
+
+XML cannot recover omitted production defaults, index prefix lengths, or column collations. Reconcile those details from existing database DDL in application-owned mappings. This importer does not inspect a live database. Fresh DDL from a currently installed Propel version proves generator agreement, not compatibility with tables created by older migrations. Preserve reviewed historical SQL as a separate regression reference. Require an empty schema comparison before recording a baseline; do not apply proposed DDL merely to make validation pass.
 
 The importer also retains Propel's implicit foreign-key constraint and supporting index names. A single-column foreign key needs no extra index when the column is first in an existing primary, unique, or ordinary index. Otherwise the importer adds an explicit ordinary index with Propel's derived name, including its explicit-name substitution rule. A conflicting ordinary/unique index name stops import before any mappings are written. These declarations prevent unnecessary index rename migrations when adopting an existing MySQL database.
 
@@ -261,7 +271,7 @@ MySQL `Engine`, `Charset`, and `Collate` settings may be declared on the Propel 
 </database>
 ```
 
-This table retains `InnoDB` and `utf8mb4` and uses `utf8mb4_bin`. Import writes the resolved values as standard Doctrine entity options. Database-level vendor settings also establish MySQL source context for implicit timestamp defaults and supporting foreign-key indexes.
+This table retains `InnoDB` and `utf8mb4` and uses `utf8mb4_bin`. Import writes the resolved values as standard Doctrine entity options. Database-level vendor settings also establish MySQL source context for supporting foreign-key indexes. Temporal defaults still require explicit declarations.
 
 ### FULLTEXT scope
 

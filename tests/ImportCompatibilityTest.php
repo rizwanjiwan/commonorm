@@ -82,14 +82,13 @@ class ImportCompatibilityTest extends PackageTestCase
         self::assertSame(0, $build->execute(['--check' => true]), $build->getDisplay());
     }
 
-    /** MySQL timestamp defaults are inferred only when the source context is known to use MySQL.
+    /** Requiredness never supplies a temporal default, regardless of MySQL driver/vendor context.
      * @param string $context Destination driver or source vendor marker.
-     * @param bool $implicit Whether a required timestamp should inherit CURRENT_TIMESTAMP.
      * @return void
      * @throws \Exception If import or mapping validation fails.
      */
     #[DataProvider('timestampContexts')]
-    public function testTimestampDefaultsPreserveExplicitAndNullableDefinitions(string $context, bool $implicit): void
+    public function testTimestampDefaultsPreserveExplicitAndNullableDefinitions(string $context): void
     {
         if ($context === 'mysql-driver') {
             $this->configuration = new Configuration($this->configuration->root, $this->configuration->namespace, ['driver' => 'pdo_mysql']);
@@ -108,19 +107,19 @@ class ImportCompatibilityTest extends PackageTestCase
         foreach ($models as $model) {
             foreach ($model->fields as $field) { $defaults[$field->column] = $field->options['default'] ?? null; }
         }
-        self::assertSame($implicit ? 'CURRENT_TIMESTAMP' : null, $defaults['required_time']);
+        self::assertNull($defaults['required_time']);
         self::assertNull($defaults['optional_time']);
         self::assertSame('2026-01-01 00:00:00', $defaults['explicit_time']);
     }
 
-    /** Source vendor metadata can carry MySQL semantics into a SQLite destination.
-     * @return iterable<string, array{string, bool}> Supported source contexts.
+    /** Exercise driver/vendor contexts that previously triggered guessed temporal defaults.
+     * @return iterable<string, array{string}> Supported source contexts.
      */
     public static function timestampContexts(): iterable
     {
-        yield 'SQLite without MySQL hints' => ['sqlite', false];
-        yield 'MySQL destination driver' => ['mysql-driver', true];
-        yield 'MySQL source vendor with SQLite destination' => ['mysql-vendor', true];
+        yield 'SQLite without MySQL hints' => ['sqlite'];
+        yield 'MySQL destination driver' => ['mysql-driver'];
+        yield 'MySQL source vendor with SQLite destination' => ['mysql-vendor'];
     }
 
     /** Only leftmost ordinary/unique/primary prefixes cover a foreign key; explicit names retain Propel's rules.

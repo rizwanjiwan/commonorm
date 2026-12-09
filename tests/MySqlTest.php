@@ -365,6 +365,73 @@ class MySqlTest extends PackageTestCase
         yield 'commonorm schema command' => [false];
     }
 
+    /** Frozen historical temporal shapes must match mappings without changing existing tables.
+     * MySQL exposes both DATETIME and TIMESTAMP in one table. Requiredness adds no default.
+     * A deliberately incorrect editable mapping must produce drift and block baseline recording.
+     * @return void
+     * @throws \Exception If import, native inspection, or the baseline safeguard fails unexpectedly.
+     */
+    public function testFrozenMixedTemporalStorageAndBaselineGuard(): void
+    {
+        $application = Application::create($this->configuration->root, $this->project);
+        $import = new CommandTester($application->find('propel:import'));
+        self::assertSame(0, $import->execute(['schema' => __DIR__.'/Fixtures/propel/temporal-legacy.schema.xml']), $import->getDisplay());
+        $build = new CommandTester($application->find('build'));
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
+        $manager = $this->project->beginJob();
+        $connection = $manager->getConnection();
+        $connection->executeStatement(file_get_contents(__DIR__.'/Fixtures/propel/temporal-legacy.mysql.sql'));
+        $before = $connection->fetchAssociative('SHOW CREATE TABLE temporal_records');
+        $provider = new SchemaProvider($this->project);
+        self::assertSame([], $provider->getUpdateSql(), 'Frozen legacy SQL must match the reconciled mapping.');
+        foreach (['optional_datetime', 'plain_datetime', 'required_datetime', 'optional_timestamp', 'required_timestamp', 'default_timestamp', 'default_datetime', 'fixed_datetime'] as $column) {
+            $physical = $connection->fetchAssociative('SELECT DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', ['temporal_records', $column]);
+            self::assertSame(str_contains($column, 'timestamp') ? 'timestamp' : 'datetime', $physical['DATA_TYPE']);
+            self::assertSame(str_starts_with($column, 'optional_') || $column === 'plain_datetime' ? 'YES' : 'NO', $physical['IS_NULLABLE']);
+            if (str_starts_with($column, 'default_')) {
+                self::assertContains(strtolower($physical['COLUMN_DEFAULT']), ['current_timestamp', 'current_timestamp()']);
+            } elseif ($column === 'fixed_datetime') {
+                self::assertSame('2020-01-02 03:04:05', $physical['COLUMN_DEFAULT']);
+            } else {
+                self::assertNull($physical['COLUMN_DEFAULT']);
+            }
+        }
+        // Generate a baseline artifact without applying any schema SQL, then introduce mapping drift.
+        mkdir($this->configuration->migrationDirectory, 0775, true);
+        $diff = new CommandTester(Application::create($this->configuration->root, $this->project)->find('migrations:diff'));
+        self::assertSame(0, $diff->execute(['--from-empty-schema' => true], ['interactive' => false]), $diff->getDisplay());
+        $files = glob($this->configuration->migrationDirectory.'/*.php');
+        self::assertCount(1, $files);
+        $version = $this->configuration->namespace.'\\migrations\\'.basename($files[0], '.php');
+        $mappingPath = $this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->generated('entities\\TemporalRecord')).'.dcm.xml';
+        $document = Xml::load($mappingPath);
+        foreach (Xml::children(Xml::children($document->documentElement, 'entity')[0], 'field') as $field) {
+            if ($field->getAttribute('column') === 'required_datetime') {
+                $field->setAttribute('type', 'commonorm_timestamp');
+                $options = $document->createElementNS(Xml::XML_NAMESPACE, 'options');
+                $default = $document->createElementNS(Xml::XML_NAMESPACE, 'option', 'CURRENT_TIMESTAMP');
+                $default->setAttribute('name', 'default');
+                $options->appendChild($default);
+                $field->appendChild($options);
+            }
+        }
+        $document->save($mappingPath);
+        $this->project->beginJob();
+        $sql = implode("\n", $provider->getUpdateSql());
+        self::assertStringContainsString('required_datetime', $sql);
+        self::assertStringContainsString('TIMESTAMP', $sql);
+        self::assertStringContainsString('CURRENT_TIMESTAMP', $sql);
+        $baseline = new CommandTester(Application::create($this->configuration->root, $this->project)->find('propel:baseline'));
+        try {
+            $baseline->execute(['version' => $version], ['interactive' => false]);
+            self::fail('Temporal storage/default drift must prevent baseline recording.');
+        } catch (\LogicException $exception) {
+            self::assertStringContainsString('Resolve differences before recording a baseline.', $exception->getMessage());
+        }
+        self::assertSame($before, $connection->fetchAssociative('SHOW CREATE TABLE temporal_records'));
+        self::assertFalse($connection->createSchemaManager()->tablesExist(['doctrine_migration_versions']), 'Drift refusal must not create baseline version storage.');
+    }
+
     /** Verify inherited options, exact numeric storage, mixed index kinds, and explicit junction entities.
      * @param bool $independent Whether to create the added tables from retained upstream Propel SQL.
      * @return void

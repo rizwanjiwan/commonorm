@@ -10,7 +10,7 @@ use rizwanjiwan\commonorm\Console\Application;
 use rizwanjiwan\commonorm\Migration\SchemaProvider;
 use Symfony\Component\Console\Tester\CommandTester;
 
-/** Run inherited native contracts against independent Propel SQL, never a generated expected schema. */
+/** Run native contracts against retained Propel 2.0.1 SQL; this proves generator compatibility only. */
 #[Group('mysql')]
 class LegacySchemaMySqlTest extends MySqlTest
 {
@@ -50,11 +50,12 @@ class LegacySchemaMySqlTest extends MySqlTest
         self::assertSame([], $provider->getUpdateSql());
     }
 
-    /** Default and implicit-index expectations come from the independent legacy DDL fixture.
+    /** Explicit default and derived-index expectations come from retained Propel 2.0.1 output.
+     * These expectations establish generator agreement, not the definitions created by older migrations.
      * @return void
      * @throws \Exception If target schema metadata cannot be inspected.
      */
-    public function testImplicitDefaultsAndIndexesMatchTheExistingSchema(): void
+    public function testExplicitDefaultsAndDerivedIndexesMatchPropelGenerator(): void
     {
         $target = (new SchemaProvider($this->project))->createSchema();
         self::assertSame('CURRENT_TIMESTAMP', $target->getTable('users')->getColumn('created')->getDefault());

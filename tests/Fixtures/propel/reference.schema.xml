@@ -4,8 +4,8 @@
   <table name="admins" idMethod="none" phpName="Admin">
     <column name="email" phpName="Email" type="VARCHAR" size="511" primaryKey="true" required="true"/>
     <column name="name" phpName="Name" type="VARCHAR" size="511" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <!-- Support queries by first sign-in and most recent successful sign-in. -->
     <index name="created">
       <index-column name="created"/>
@@ -35,8 +35,8 @@
     <column name="is_deleted" phpName="IsDeleted" type="ENUM" valueSet="False, True" default="False" required="true"/>
     <column name="two_factor_enabled" phpName="TwoFactorEnabled" type="ENUM" valueSet="False, True" default="False" required="true"/>
     <column name="delete_when_no_files" phpName="DeleteWhenNoFiles" type="ENUM" valueSet="False, True" default="False" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="physical_folders" phpName="PhysicalFolder" refPhpName="User">
       <reference local="physical_folder_id" foreign="id"/>
     </foreign-key>
@@ -78,8 +78,8 @@
     <column name="filing_cabinet_name" phpName="FilingCabinetName" type="VARCHAR" size="127" required="true"/>
     <column name="name" phpName="Name" type="VARCHAR" size="511"/>
     <column name="birthday" phpName="Birthday" type="DATE"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="filing_cabinets" phpName="FilingCabinet" refPhpName="PhysicalFolder">
       <reference local="filing_cabinet_name" foreign="name"/>
     </foreign-key>
@@ -107,7 +107,7 @@
     <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
     <column name="code" phpName="Code" type="VARCHAR" size="7" required="true"/>
     <column name="cookie" phpName="Cookie" type="VARCHAR" size="127" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <column name="last_sent" phpName="LastSent" type="TIMESTAMP"/>
     <foreign-key foreignTable="users" phpName="User" refPhpName="TwoFactorCodes">
       <reference local="user_id" foreign="id"/>
@@ -139,8 +139,8 @@
     <column name="city" phpName="City" type="VARCHAR" size="127"/>
     <column name="province" phpName="Province" type="VARCHAR" size="127" />
     <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="32"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="users" phpName="User" refPhpName="UserMilitary">
       <reference local="user_id" foreign="id"/>
     </foreign-key>
@@ -165,8 +165,8 @@
     <column name="court_location" phpName="CourtLocation" type="VARCHAR" size="255"/>
     <column name="copies_required" phpName="CopiesRequired" type="VARCHAR" size="255"/>
     <column name="document_attached" phpName="DocumentAttached" type="VARCHAR" size="255"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="users" phpName="User" refPhpName="CourtInfo">
       <reference local="user_id" foreign="id"/>
     </foreign-key>
@@ -187,8 +187,8 @@
             required="true"/>
     <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
     <column name="name" phpName="Name" type="VARCHAR" size="255"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="users" phpName="User" refPhpName="PoliceService">
       <reference local="user_id" foreign="id"/>
     </foreign-key>
@@ -243,8 +243,8 @@
     <column name="preview" phpName="Preview" type="LONGVARCHAR" required="true"/>
     <column name="actioned_by" phpName="ActionedBy" type="VARCHAR" size="511" />
     <column name="action" phpName="Action" type="ENUM" valueSet="CANCELLED,RELEASED"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DelayedNotification">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -323,11 +323,11 @@
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
     <column name="last_worked_on" phpName="LastWorkedOn" type="TIMESTAMP"/>
     <column name="worked_on_by" phpName="LastWorkedOnBy" type="VARCHAR" size="127"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <column name="updated_pc" phpName="UpdatedPC" type="TIMESTAMP"/>
     <column name="updated_client" phpName="UpdatedClient" type="TIMESTAMP"/>
-<column name="last_state_change" phpName="LastStageChange" type="TIMESTAMP" required="true"/><!--error in phpName, left for now todo:fix-->
+<column name="last_state_change" phpName="LastStageChange" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/><!--error in phpName, left for now todo:fix-->
     <foreign-key foreignTable="users" phpName="User" refPhpName="File">
       <reference local="user_id" foreign="id"/>
     </foreign-key>
@@ -364,7 +364,7 @@
             required="true"/>
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
     <column name="message_type" phpName="MessageType" type="VARCHAR" size="15"/>
-    <column name="sent" phpName="Sent" type="TIMESTAMP" required="true"/>
+    <column name="sent" phpName="Sent" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="InactiveEmail">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -432,8 +432,8 @@
     <column name="stage_followup_id" phpName="StageFollowupId" type="INTEGER" sqlType="int unsigned"
             required="true"/>
     <column name="date_value" phpName="DateValue" type="DATE" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="FollowupDate">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -464,8 +464,8 @@
     <column name="date_taken" phpName="DateTaken" type="TIMESTAMP"/>
     <column name="dnc_number" phpName="DncNumber" type="VARCHAR" size="255"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage0Fingerprint">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -488,7 +488,7 @@
     <column name="work_order" phpName="WorkOrder" type="VARCHAR" size="63"/>
     <column name="auto_checked" phpName="AutoChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
     <column name="manual_checked" phpName="ManualChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="CheckedWorkOrder">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -546,8 +546,8 @@
     <column name="military_id" phpName="MilitaryID" type="VARCHAR" size="32"/>
     <column name="prohibition" phpName="Prohibition" type="ENUM" valueSet="No, Yes"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -597,8 +597,8 @@
     <column name="end_year" phpName="EndYear" type="VARCHAR" size="5"/>
     <column name="is_current" phpName="IsCurrent" type="ENUM" valueSet="False, True"/>
     <column name="is_mailing" phpName="IsMailing" type="ENUM" valueSet="False, True"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Address">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -618,8 +618,8 @@
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
             required="true"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1AddressNote">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -642,8 +642,8 @@
     <column name="marital_status" phpName="MaritalStatus" type="ENUM" valueSet="Single,NeverMarried,Married,Divorced,Widowed,LegallySeperated,MarriageAnnulled,Other"/>
     <column name="times_married" phpName="TimesMarried" type="INTEGER" sqlType="int unsigned" default="0"/>
 
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1WaiverApplication">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -692,8 +692,8 @@
     <column name="termination_country" phpName="TerminationCountry" type="VARCHAR" size="511"/>
 
 
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="stage_1_waiver_application" phpName="Stage1WaiverApplication" >
       <reference local="waiver_application_id" foreign="file_id"/>
     </foreign-key>
@@ -714,8 +714,8 @@
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" primaryKey="true"
             required="true"/>
     <column name="socialSecurityNumber" phpName="SocialSecurityNumber" type="VARCHAR" size="15"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1EmploymentHistory">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -749,8 +749,8 @@
     <column name="end_month" phpName="EndMonth" type="VARCHAR" size="3"/>
     <column name="end_year" phpName="EndYear" type="VARCHAR" size="5"/>
     <column name="to_present" phpName="ToPresent" type="ENUM" valueSet="False,True" default="False" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="stage_1_employment_history" phpName="Stage1EmploymentHistory" refPhpName="Stage1Job">
       <reference local="stage_1_employment_history_id" foreign="file_id"/>
     </foreign-key>
@@ -808,8 +808,8 @@
     <column name="deported_date" phpName="DeportedDate" type="TIMESTAMP"/>
     <column name="deported_reason" phpName="DeportedReason" type="VARCHAR" size="255"/>
 
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1ImmigrationHistory">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -845,8 +845,8 @@
     <column name="current_immigration_status" phpName="CurrentImmigrationStatus" type="VARCHAR" size="255"/>
     <column name="a_num" phpName="ANum" type="VARCHAR" size="31"/>
 
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1I212">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -890,8 +890,8 @@
     <column name="hair_color" phpName="HairColor" type="ENUM"
             valueSet="Bald,Red,Gray,Blonde,Black,Sandy,Brown,White,Other"/>
 
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Biography">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -919,8 +919,8 @@
     <column name="punishment" phpName="Punishment" type="VARCHAR" size="511"/>
     <column name="restitution" phpName="Restitution" type="VARCHAR" size="127"/>
     <column name="paid" phpName="Paid" type="ENUM" valueSet="False, True"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Charge">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -944,8 +944,8 @@
     <column name="email" phpName="Email" type="VARCHAR" size="511"/>
     <column name="ip" phpName="IP" type="VARCHAR" size="63"/>
     <column name="encoded_signature" phpName="EncodedSignature" type="CLOB" />
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage1Signature">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -968,8 +968,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage2Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -992,8 +992,8 @@
     <column name="confirmed_date_taken" phpName="ConfirmedDateTaken" type="TIMESTAMP"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1015,8 +1015,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3aInfo">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1038,8 +1038,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage3bInfo">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1061,8 +1061,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1101,8 +1101,8 @@
     <column name="benefit_race" phpName="BenefitRace" type="LONGVARCHAR"/>
     <column name="benefit_sexual" phpName="BenefitSexual" type="LONGVARCHAR"/>
     <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4aInfo">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1135,8 +1135,8 @@
     <column name="postal_code" phpName="PostalCode" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
     <column name="encrypted" phpName="Encrypted" type="LONGVARCHAR"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage4awInfo">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1161,8 +1161,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage5Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1184,8 +1184,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage6Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1207,8 +1207,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="Stage7Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1233,8 +1233,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage6Info">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1256,8 +1256,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a1">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1279,8 +1279,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a2">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1302,8 +1302,8 @@
     <column name="stage_status" phpName="StageStatus" type="VARCHAR" size="63"/>
     <column name="note" phpName="Note" type="LONGVARCHAR"/>
       <column name="file_last_uploaded_by_user" phpName="FileLastUploadedByUser" type="TIMESTAMP"/>
-      <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+      <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DesStage7a3">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1349,9 +1349,9 @@
             required="true"/>
     <column name="queued_by" phpName="QueuedBy" type="VARCHAR" required="true" size="127"/>
     <column name="reason" phpName="Reason" type="ENUM" valueSet="ApprovalTimeout,StaffTrigger" required="true"/>
-    <column name="delete_on" phpName="DeleteOn" type="TIMESTAMP" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="delete_on" phpName="DeleteOn" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="DeleteQueue">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1378,7 +1378,7 @@
     <column name="queued_by" phpName="QueuedBy" type="VARCHAR" required="true" size="127"/>
     <column name="details" phpName="Details" type="VARCHAR" required="true" size="511"/>
     <column name="reason" phpName="Reason" type="ENUM" valueSet="ApprovalTimeout,StaffTrigger" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <index name="created">
       <index-column name="created"/>
     </index>
@@ -1396,7 +1396,7 @@
     <column name="user_id" phpName="UserId" type="INTEGER" sqlType="int unsigned" required="true"/>
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned"/>
     <column name="action" phpName="Action" type="VARCHAR" size="255" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <index name="created">
       <index-column name="created"/>
     </index>
@@ -1427,7 +1427,7 @@
     <column name="is_checked" phpName="IsChecked" type="ENUM" valueSet="False, True" default="False" required="true"/>
     <column name="in_digital_file" phpName="InDigitalFile" type="ENUM" valueSet="False, True" default="False" required="true"/>
     <column name="needs_follow_up" phpName="NeedsFollowUp" type="ENUM" valueSet="False, True" default="False" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <index name="created">
       <index-column name="created"/>
     </index>
@@ -1450,8 +1450,8 @@
     <column name="stored_file_path" phpName="StoredFilePath" type="VARCHAR" size="1023" required="true"/>
     <column name="extracted_data" phpName="ExtractedData" type="LONGVARCHAR"/>
     <column name="uploaded_by" phpName="UploadedBy" type="VARCHAR" size="511" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="FileProcessingUpload">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1478,8 +1478,8 @@
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true" primaryKey="true"/>
     <!-- Birth dates are calendar dates, including dates before the Unix epoch. -->
     <column name="dob" phpName="Dob" type="DATE"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpRecord">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1500,8 +1500,8 @@
             required="true"/>
     <column name="file_id" phpName="FileId" type="INTEGER" sqlType="int unsigned" required="true"/>
     <column name="charge_location" phpName="ChargeLocation" type="VARCHAR" size="254" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpChargeLocation">
       <reference local="file_id" foreign="id"/>
     </foreign-key>
@@ -1525,8 +1525,8 @@
     <column name="last_name" phpName="LastName" type="VARCHAR" size="127"/>
     <column name="middle_name" phpName="MiddleName" type="VARCHAR" size="127"/>
     <column name="is_applicant_name" phpName="IsApplicantName" type="ENUM" valueSet="False,True" default="False" required="true"/>
-    <column name="created" phpName="Created" type="TIMESTAMP" required="true"/>
-    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true"/>
+    <column name="created" phpName="Created" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
+    <column name="updated" phpName="Updated" type="TIMESTAMP" required="true" defaultValue="CURRENT_TIMESTAMP"/>
     <foreign-key foreignTable="files" phpName="File" refPhpName="RcmpRecordName">
       <reference local="file_id" foreign="id"/>
     </foreign-key>

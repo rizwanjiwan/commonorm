@@ -37,7 +37,9 @@ class PropelImporter
 
     /** Import all tables after validating the complete input; never replay old migrations.
      * Database vendor defaults are inherited per table. Logical type casing and supported numeric
-     * SQL spellings are normalized without passing raw SQL into the target mapping. Junction tables
+     * SQL spellings are normalized without passing raw SQL into the target mapping. Temporal SQL
+     * overrides select physical storage; missing storage/default evidence is reported, never inferred
+     * from requiredness or a current Propel generator. Junction tables
      * stay explicit entities. Table-level index hints are reported and never applied to every index.
      * Report source classes use explicit phpName or Propel's default underscore naming independently
      * of target overrides; a missing source namespace leaves the previous class unqualified.
@@ -146,6 +148,15 @@ class PropelImporter
                 // Normalize once so defaults, enum handling, lengths, and physical type selection agree.
                 $propelType = strtoupper(trim($column->getAttribute('type')));
                 $type = $this->columnType($column, $propelType);
+                if (in_array($propelType, ['TIMESTAMP', 'DATETIME'], true)) {
+                    $temporalName = $table->getAttribute('name').'.'.$columnName;
+                    if ($propelType === 'TIMESTAMP' && trim($column->getAttribute('sqlType')) === '') {
+                        $notices[] = 'Column '.$temporalName.' has logical Propel TIMESTAMP without explicit physical storage. The provisional commonorm_timestamp mapping requests MySQL TIMESTAMP; older migrations may have used DATETIME. Check existing DDL and correct the editable mapping before baselining.';
+                    }
+                    if (!$column->hasAttribute('default') && !$column->hasAttribute('defaultValue')) {
+                        $notices[] = 'Column '.$temporalName.' has no explicit temporal default in XML. No default is inferred, even when required. Check existing DDL for historical defaults before baselining.';
+                    }
+                }
                 $isPrimary = in_array($columnName, $primaryColumns, true);
                 $nullable = $column->getAttribute('required') !== 'true' && !$isPrimary;
                 if (isset($foreignColumns[$columnName])) {
@@ -207,10 +218,6 @@ class PropelImporter
                             $default = (string) $ordinal;
                         }
                         $this->option($options, 'default', $default);
-                    } elseif ($mysqlSource && $propelType === 'TIMESTAMP' && !$nullable) {
-                        // Propel's MySQL platform supplies this default even when XML omits it.
-                        // Keep it in standard mapping options so diffs do not remove live defaults.
-                        $this->option($options, 'default', 'CURRENT_TIMESTAMP');
                     }
                     if (!$options->hasChildNodes()) { $field->removeChild($options); }
                 }
@@ -245,6 +252,7 @@ class PropelImporter
         }
         foreach ($outputs as $destination => $contents) { Files::write($destination, $contents); }
         $report = "# Propel import report\n\n".ImportResult::MIGRATION_NOTICE."\n\n"
+            ."XML cannot establish historical schema details absent from its declarations, including physical temporal storage, defaults, index prefixes, and column collations. Compare editable mappings with existing database DDL before baselining. Fresh DDL from a currently installed Propel version establishes generator agreement only.\n\n"
             .'Imported '.count($tables).' tables, '.$columns.' columns, and '.$enums." ordinal enums.\n\n"
             ."## Model changes\n\n| Table | Previous Propel model | New concrete model |\n| --- | --- | --- |\n";
         $sourceNamespace = $database->getAttribute('namespace');
@@ -331,15 +339,18 @@ class PropelImporter
         return $table->getAttribute('name').'_'.self::FOREIGN_KEY_PREFIX.substr(md5(strtolower($signature)), 0, self::FOREIGN_KEY_HASH_LENGTH);
     }
 
-    /** Map normalized Propel types and supported numeric SQL declarations through existing DBAL types.
+    /** Map normalized Propel types and supported numeric/temporal SQL declarations through DBAL types.
      * Explicit INT/BIGINT declarations select physical storage for logical INTEGER/BIGINT columns;
      * the selected DBAL type also determines the generated PHP scalar contract. Integer display widths
      * do not change integer storage size. FLOAT uses DBAL smallfloat so MySQL
      * retains single precision; DOUBLE/REAL retain their double-precision mapping unless explicitly
-     * overridden to FLOAT. Unsupported modifiers and overrides across unrelated type families fail explicitly.
+     * overridden to FLOAT. Explicit DATETIME/TIMESTAMP overrides select physical storage independently
+     * of the logical temporal type. Unqualified logical TIMESTAMP remains provisional and is reported
+     * by the import loop; it cannot prove historical storage. No type selection implies a default.
+     * Unsupported modifiers and overrides across unrelated type families fail explicitly.
      * @param DOMElement $column Source column.
      * @param string $propelType Uppercase logical type, normalized once by the import loop.
-     * @return string DBAL type preserving effective storage and its public scalar representation.
+     * @return string DBAL type for explicit storage or the reported logical translation, with its PHP representation.
      * @throws InvalidArgumentException If a type or SQL override has no supported translation.
      */
     private function columnType(DOMElement $column, string $propelType): string
@@ -361,6 +372,9 @@ class PropelImporter
                 $type = $matches[1] === 'int' ? 'integer' : 'bigint';
             } elseif (in_array($sql, ['float', 'float unsigned'], true) && in_array($propelType, ['FLOAT', 'DOUBLE', 'REAL'], true)) {
                 $type = 'smallfloat';
+            } elseif (in_array($sql, ['datetime', 'timestamp'], true) && in_array($propelType, ['DATETIME', 'TIMESTAMP'], true)) {
+                // Preserve supplied storage without copying unchecked SQL or adding implicit defaults.
+                $type = $sql === 'datetime' ? 'datetime_immutable' : TimestampType::NAME;
             } else { throw new InvalidArgumentException('Unsupported Propel SQL type '.$sql.'.'); }
         }
         return $type;

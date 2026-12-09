@@ -10,7 +10,9 @@ use Doctrine\DBAL\Platforms\AbstractPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Doctrine\DBAL\Types\DateTimeImmutableType;
 
-/** Immutable Propel TIMESTAMP values with original MySQL storage and SQLite microsecond precision. */
+/** Immutable values explicitly mapped to physical MySQL TIMESTAMP, with SQLite microsecond precision.
+ * A logical Propel TIMESTAMP alone does not establish the physical type of an existing column.
+ */
 class TimestampType extends DateTimeImmutableType
 {
     public const string NAME = 'commonorm_timestamp';
