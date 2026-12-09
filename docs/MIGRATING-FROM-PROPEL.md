@@ -50,6 +50,13 @@ Index-level `Index_type=FULLTEXT` creates an actual FULLTEXT index on MySQL. A t
 
 MySQL imports also preserve Propel's implicit `CURRENT_TIMESTAMP` defaults for required timestamps and its implicitly added foreign-key indexes and constraint names. Explicit defaults and existing leftmost index coverage take precedence. Configure the MySQL driver when importing a MySQL source with no vendor hints; see [schema import details](SCHEMA.md#indexes-and-mysql-table-options). An existing commonorm mapping is never overwritten. If upgrading an earlier import, review these specific differences in an isolated fresh import and transfer only the needed corrections to your application-owned XML before rebuilding.
 
+Before opening the new connection, transfer any SSL options from the old Propel
+bootstrap into the shared settings documented in [configuration](CONFIGURATION.md#mysql-ssl-connections).
+Init cannot infer options from handwritten PHP. Preserve the existing CA, client
+certificate, private-key paths, and server-verification choice explicitly. Web
+requests and CLI validation/baseline commands must use those same settings.
+Deployment-only certificate files can remain on their deployment hosts.
+
 ## 3. Verify the existing database before baselining
 
 Configure commonorm against the development copy of the existing database. Inspect mappings and structural differences:

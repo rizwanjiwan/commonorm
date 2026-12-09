@@ -4,12 +4,16 @@ services:
     working_dir: /app
     volumes:
       - .:/app
+      - ssl-test-certs:/test-certs:ro
     environment:
       COMMONORM_MYSQL_TESTS: "1"
       COMMONORM_MYSQL_HOST: mysql
       COMMONORM_MYSQL_PORT: "3306"
       COMMONORM_MYSQL_USER: root
       COMMONORM_MYSQL_PASSWORD: commonorm-test
+      COMMONORM_MYSQL_SSL_CA: /test-certs/ca-cert.pem
+      COMMONORM_MYSQL_SSL_CERT: /test-certs/client-cert.pem
+      COMMONORM_MYSQL_SSL_KEY: /test-certs/client-key.pem
     depends_on:
       mysql:
         condition: service_healthy
@@ -18,8 +22,25 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: commonorm-test
       MYSQL_ROOT_HOST: "%"
+    command: ["--ssl-ca=/test-certs/ca-cert.pem", "--ssl-cert=/test-certs/server-cert.pem", "--ssl-key=/test-certs/server-key.pem"]
+    volumes:
+      - ssl-test-certs:/test-certs:ro
+    depends_on:
+      tls:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 2s
       timeout: 2s
       retries: 30
+  tls:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+      - ssl-test-certs:/test-certs
+    entrypoint: ["sh", "/app/tests/Fixtures/mysql-tls/generate.sh", "/test-certs"]
+
+# Disposable test keys are generated locally; application certificates are never mounted.
+volumes:
+  ssl-test-certs:

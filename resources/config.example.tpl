@@ -20,6 +20,13 @@ DB_LOGIN=app
 DB_PASSWORD=
 DB_CHARSET=utf8mb4
 
+# Optional MySQL SSL files. Leave blank for an ordinary local connection.
+# Relative paths resolve from the application root; PDO reads files only when connecting.
+DB_SSL_CA=
+DB_SSL_CERT=
+DB_SSL_KEY=
+DB_SSL_VERIFY_SERVER_CERT=true
+
 # Commonpub resolves these paths from its installed classes directory. init calculates them.
 LOG_LEV=INFO
 LOG_FILE=<log-file>

@@ -1,0 +1,18 @@
+# Certificate extensions for the isolated MySQL test service. No deployment keys are used.
+[req]
+distinguished_name=subject
+prompt=no
+[subject]
+CN=CommonORM test
+[ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+[server]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:mysql,DNS:localhost,IP:127.0.0.1
+[client]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth

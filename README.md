@@ -181,10 +181,10 @@ To run the complete suite with an isolated MySQL service and PHP 8.5:
 
 ```sh
 docker compose run --build --rm php
-docker compose down
+docker compose down --volumes
 ```
 
-MySQL tests create/drop only uniquely named `commonorm_test_...` databases. They require explicit `COMMONORM_MYSQL_TESTS=1` and test connection variables. Tests own their schemas and data; no application runtime or database is required. The Composer lock file makes package-development dependencies reproducible.
+MySQL tests create/drop only uniquely named `commonorm_test_...` databases. They require explicit `COMMONORM_MYSQL_TESTS=1` and test connection variables. The Compose environment generates disposable TLS certificates and tests a separate account requiring a client certificate; no application certificate files are mounted. Remove its test volumes after use to discard those short-lived keys. Tests own their schemas and data; no application runtime or database is required. The Composer lock file makes package-development dependencies reproducible.
 
 Read [configuration](docs/CONFIGURATION.md), [queries](docs/QUERIES.md), [architecture](docs/ARCHITECTURE.md), [standard XML examples](docs/SCHEMA.md), [Propel migration steps](docs/MIGRATING-FROM-PROPEL.md), and the reusable [AI integration guide](docs/AI-INTEGRATION.md).
 

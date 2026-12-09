@@ -44,6 +44,10 @@ DB_PATH=var/database.sqlite
 | `DB_LOGIN` | `app`; commonpub's existing username key |
 | `DB_PASSWORD` | Empty string; MySQL password |
 | `DB_CHARSET` | `utf8mb4`; MySQL connection charset |
+| `DB_SSL_CA` | Empty; optional MySQL certificate authority file |
+| `DB_SSL_CERT` | Empty; optional MySQL client certificate file |
+| `DB_SSL_KEY` | Empty; optional MySQL client private key file |
+| `DB_SSL_VERIFY_SERVER_CERT` | `true`; accepts `true` or `false`, ignoring case |
 | `ENV` | Init writes `dev`; absent means `prod`. `dev`/`test` select memory metadata caching |
 | `LOG_LEV` | `INFO`; commonpub's logger level |
 | `LOG_FILE` | Init computes a suffix resolving to this application's `logs/commonorm.log` |
@@ -52,6 +56,41 @@ DB_PATH=var/database.sqlite
 The four commonorm output directories must be nonempty paths beneath the project root, without traversal. A relative SQLite `DB_PATH` resolves from that same root. Create a custom SQLite file's parent directory before opening it; init creates `var/` for its default path.
 
 For an older commonpub MySQL application, `DB_DATABASE` without `DB_DRIVER` implies `pdo_mysql`. Init preserves this by adding `DB_DRIVER=pdo_mysql`. Without either key, the runtime default is SQLite. An explicit `DB_DRIVER` always wins. Database credentials stay in DBAL's standard connection configuration boundary; model code uses named generated methods.
+
+## MySQL SSL connections
+
+Set the paths in the application's shared `config`, or in its environment-only configuration:
+
+```ini
+DB_SSL_CA=certificates/mysql/ca-cert.pem
+DB_SSL_CERT=certificates/mysql/client-cert.pem
+DB_SSL_KEY=certificates/mysql/client-key.pem
+DB_SSL_VERIFY_SERVER_CERT=true
+```
+
+These are ordinary file paths. Relative paths resolve from the application root;
+absolute paths are preserved. They do not use commonpub's logging path-suffix convention.
+Files must be readable by the PHP process on the machine opening the connection.
+Configuration loading, `init`, and `build` do not open or require certificate files.
+Certificates that exist only on production do not need to be present on a developer's machine.
+
+Any nonempty SSL file setting adds the corresponding native PDO MySQL `driverOptions`.
+The default project bootstrap and all CommonORM CLI commands share these settings,
+including schema validation and migration baselining. Blank paths add no SSL options,
+so existing local connections keep their previous behavior. Init writes blank paths
+and enables server verification by default; it does not activate SSL by itself.
+
+Server certificate verification defaults to `true`. An existing application that
+explicitly disabled verification can retain that choice with
+`DB_SSL_VERIFY_SERVER_CERT=false`. Setting that flag alone does not enable SSL.
+Invalid boolean values are rejected. Configured SSL requires PHP's `pdo_mysql`
+extension. PDO connection failures propagate; CommonORM does not retry without SSL.
+
+To verify the actual connection, inspect `SHOW SESSION STATUS LIKE 'Ssl_cipher'`
+and `SHOW SESSION STATUS LIKE 'Ssl_version'` on that same connection. Expect a
+nonempty cipher and a TLS version. A successful mapping check alone does not prove
+that a connection used SSL. Explicitly injected DBAL connection arrays remain
+caller-owned and may supply their own native `driverOptions`.
 
 ## File and environment precedence
 

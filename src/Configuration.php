@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace rizwanjiwan\commonorm;
 
 use InvalidArgumentException;
+use Pdo\Mysql;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use ReflectionClass;
@@ -98,11 +99,13 @@ class Configuration
      * Already initialized commonpub settings remain authoritative. CONFIG_ENV=true enables commonpub's
      * environment-only mode when the project config file is absent. Explicit constructor injection
      * remains available for tests and applications that already own their settings and logger.
+     * MySQL SSL paths are passed to PDO when connecting, so deployment-only certificate files
+     * are not opened during configuration loading, initialization, or generation.
      * @param string $root Absolute consuming-project root.
      * @param LoggerInterface|null $logger Explicit logger for bootstrap/testing, or commonpub's application logger.
      * @return self Validated paths, native DBAL settings, and the application's commonpub logger.
      * @throws \rizwanjiwan\common\classes\exceptions\FileNotExistException If neither config nor environment mode is available.
-     * @throws InvalidArgumentException If a driver, port, namespace, or output directory is invalid.
+     * @throws InvalidArgumentException If settings are invalid or MySQL SSL requires an unavailable PDO driver.
      * @throws \Exception If commonpub cannot configure the application's logger.
      */
     public static function fromCommonConfig(string $root, ?LoggerInterface $logger = null): self
@@ -126,6 +129,26 @@ class Configuration
             $connection = ['driver' => $driver, 'host' => self::value('DB_HOST', '127.0.0.1'), 'port' => (int) $port,
                 'dbname' => self::value('DB_DATABASE', 'app'), 'user' => self::value('DB_LOGIN', 'app'),
                 'password' => self::value('DB_PASSWORD', ''), 'charset' => self::value('DB_CHARSET', 'utf8mb4')];
+            $sslCa = self::value('DB_SSL_CA', '');
+            $sslCert = self::value('DB_SSL_CERT', '');
+            $sslKey = self::value('DB_SSL_KEY', '');
+            $verifyServer = strtolower(self::value('DB_SSL_VERIFY_SERVER_CERT', 'true'));
+            if (!in_array($verifyServer, ['true', 'false'], true)) {
+                throw new InvalidArgumentException('DB_SSL_VERIFY_SERVER_CERT must be true or false.');
+            }
+            if ($sslCa !== '' || $sslCert !== '' || $sslKey !== '') {
+                if (!extension_loaded('pdo_mysql')) {
+                    throw new InvalidArgumentException('MySQL SSL settings require the pdo_mysql extension.');
+                }
+                $connection['driverOptions'] = [Mysql::ATTR_SSL_VERIFY_SERVER_CERT => $verifyServer === 'true'];
+                // Certificate locations belong to the machine opening the connection. Resolve
+                // relative paths without requiring those files on the machine generating models.
+                foreach ([Mysql::ATTR_SSL_CA => $sslCa, Mysql::ATTR_SSL_CERT => $sslCert, Mysql::ATTR_SSL_KEY => $sslKey] as $option => $path) {
+                    if ($path !== '') {
+                        $connection['driverOptions'][$option] = str_starts_with($path, '/') ? $path : $root.'/'.$path;
+                    }
+                }
+            }
         } else {
             throw new InvalidArgumentException('DB_DRIVER must be pdo_mysql or pdo_sqlite.');
         }

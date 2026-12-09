@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests;
 
 use Monolog\Logger;
+use Pdo\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use rizwanjiwan\common\classes\Config;
 use rizwanjiwan\commonorm\Configuration;
@@ -79,6 +81,89 @@ class CommonpubConfigurationTest extends PackageTestCase
         self::assertSame('application', $settings->connection['dbname']);
         self::assertSame('existing_staff', $settings->connection['user']);
         self::assertSame($password, $settings->connection['password']);
+    }
+
+    /** SSL paths resolve without opening certificates that exist only on a deployment host.
+     * @return void
+     * @throws \Exception If shared settings cannot be loaded.
+     */
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testMysqlSslPathsAndExplicitVerificationRemainLazy(): void
+    {
+        $this->writeConfig(['DB_DRIVER' => 'pdo_mysql', 'ENV' => 'prod',
+            'DB_SSL_CA' => 'storage/mysql-certs/ca-cert.pem', 'DB_SSL_CERT' => '/srv/mysql/client-cert.pem',
+            'DB_SSL_KEY' => 'storage/mysql-certs/client-key.pem', 'DB_SSL_VERIFY_SERVER_CERT' => 'false']);
+        $settings = (new Project($this->configuration->root))->configuration();
+        self::assertSame($settings->root.'/storage/mysql-certs/ca-cert.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_CA]);
+        self::assertSame('/srv/mysql/client-cert.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_CERT]);
+        self::assertSame($settings->root.'/storage/mysql-certs/client-key.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_KEY]);
+        self::assertFalse($settings->connection['driverOptions'][Mysql::ATTR_SSL_VERIFY_SERVER_CERT]);
+        self::assertDirectoryDoesNotExist($settings->root.'/storage/mysql-certs');
+    }
+
+    /** An explicitly configured CA enables SSL with server verification unless it was disabled.
+     * @return void
+     * @throws \Exception If shared settings cannot be loaded.
+     */
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testMysqlSslVerifiesServerByDefault(): void
+    {
+        $this->writeConfig(['DB_DRIVER' => 'pdo_mysql', 'DB_SSL_CA' => '/deployment-only/ca-cert.pem']);
+        $settings = Configuration::fromCommonConfig($this->configuration->root);
+        self::assertSame('/deployment-only/ca-cert.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_CA]);
+        self::assertTrue($settings->connection['driverOptions'][Mysql::ATTR_SSL_VERIFY_SERVER_CERT]);
+        self::assertCount(2, $settings->connection['driverOptions']);
+    }
+
+    /** Blank certificate paths preserve a normal local connection without extra PDO options.
+     * @return void
+     * @throws \Exception If shared settings cannot be loaded.
+     */
+    public function testMysqlWithoutSslPathsKeepsDriverOptionsAbsent(): void
+    {
+        $this->writeConfig(['DB_DRIVER' => 'pdo_mysql', 'DB_SSL_CA' => '', 'DB_SSL_CERT' => '',
+            'DB_SSL_KEY' => '', 'DB_SSL_VERIFY_SERVER_CERT' => 'false']);
+        $settings = Configuration::fromCommonConfig($this->configuration->root);
+        self::assertArrayNotHasKey('driverOptions', $settings->connection);
+    }
+
+    /** Environment-only applications use the same native SSL options as file-based applications.
+     * @return void
+     * @throws \Exception If environment settings cannot be loaded.
+     */
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testEnvironmentOnlyMysqlSslSettings(): void
+    {
+        putenv('CONFIG_ENV=true');
+        putenv('DB_DRIVER=pdo_mysql');
+        putenv('DB_SSL_CA=/deployment-only/ca.pem');
+        putenv('DB_SSL_CERT=/deployment-only/client.pem');
+        putenv('DB_SSL_KEY=/deployment-only/client-key.pem');
+        putenv('DB_SSL_VERIFY_SERVER_CERT=false');
+        $settings = Configuration::fromCommonConfig($this->configuration->root);
+        self::assertSame('/deployment-only/ca.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_CA]);
+        self::assertSame('/deployment-only/client.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_CERT]);
+        self::assertSame('/deployment-only/client-key.pem', $settings->connection['driverOptions'][Mysql::ATTR_SSL_KEY]);
+        self::assertFalse($settings->connection['driverOptions'][Mysql::ATTR_SSL_VERIFY_SERVER_CERT]);
+    }
+
+    /** Project initialization and generation work before deployment-only certificate files exist.
+     * @return void
+     * @throws \Exception If initialization or model generation fails.
+     */
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testInitAndBuildDoNotOpenSslCertificates(): void
+    {
+        $this->writeConfig(['DB_DRIVER' => 'pdo_mysql', 'DB_SSL_CA' => 'certs/ca.pem',
+            'DB_SSL_CERT' => 'certs/client.pem', 'DB_SSL_KEY' => 'certs/client-key.pem']);
+        $this->initialize();
+        $application = Application::create($this->configuration->root);
+        $model = new CommandTester($application->find('model:create'));
+        self::assertSame(0, $model->execute(['name' => 'Widget'], ['interactive' => false]));
+        $build = new CommandTester($application->find('build'));
+        self::assertSame(0, $build->execute([], ['interactive' => false]));
+        self::assertSame(0, $build->execute(['--check' => true], ['interactive' => false]));
+        self::assertDirectoryDoesNotExist($this->configuration->root.'/certs');
     }
 
     /** Passwords remain strings, including values PHP normally treats as false.
@@ -317,6 +402,7 @@ class CommonpubConfigurationTest extends PackageTestCase
         yield 'nonnumeric port' => [['DB_DRIVER' => 'pdo_mysql', 'DB_PORT' => 'not-a-port']];
         yield 'zero port' => [['DB_DRIVER' => 'pdo_mysql', 'DB_PORT' => '0']];
         yield 'oversized port' => [['DB_DRIVER' => 'pdo_mysql', 'DB_PORT' => '65536']];
+        yield 'invalid SSL verification' => [['DB_DRIVER' => 'pdo_mysql', 'DB_SSL_VERIFY_SERVER_CERT' => 'yes']];
         yield 'invalid namespace' => [['COMMONORM_NAMESPACE' => 'Invalid Namespace']];
         yield 'output traversal' => [['COMMONORM_MAPPING_DIR' => '../outside']];
     }

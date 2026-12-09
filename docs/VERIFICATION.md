@@ -49,6 +49,9 @@ The commonorm directory initially contained no project files or tests. Package t
 | Focused report/import regressions, host PHP **8.6.0** | **13 tests, 134 assertions; all passed** |
 | Full suite after report source-name correction, PHP **8.5.13**, SQLite **3.46.1** and MySQL **8.4.13** | **224 tests, 7,075 assertions; all passed** |
 | Full non-MySQL suite after report source-name correction, host PHP **8.6.0** | **200 tests, 1,967 assertions; all passed** |
+| Full suite after shared MySQL SSL support, PHP **8.5.13**, SQLite and MySQL **8.4.13** | **234 tests, 7,109 assertions; all passed** |
+| Full non-MySQL suite after shared MySQL SSL support, host PHP **8.6.0** | **206 tests, 1,986 assertions; all passed** |
+| Focused client-certificate TLS regressions, PHP **8.5.13**, MySQL **8.4.13** | **4 tests, 15 assertions; all passed** |
 | Additional isolated local MySQL image during development | **3 native MySQL tests, 2,306 assertions; passed** |
 | Composer manifest and lock validation | `composer validate --strict` passed |
 | Separate Composer consumer with runtime dependencies only, host PHP **8.6.0** | Installed commonorm through a path repository and commonpub from its VCS main revision; list/help worked before config; generated CLI proxy and model; created/validated schema; saved and queried a row; commonpub logging and freshness check passed |
@@ -61,6 +64,30 @@ The complete retained source schema has **60 tables, 548 columns, 72 ordinal enu
 Behavior checks include all comparison operators, null/empty-list behavior, bound text, enum labels and stored ordinals, invalid stored values, date precision, pagination/export independence, cloned searches, named OR-group replacement, repository type rejection/caching, owning and derived-key associations, composite identifiers, custom factory use, regeneration ownership, timestamp collision protection, fixtures, SQL migration reversal, PHP migration dry runs, transactional failures, matching baselines, and drift rejection.
 
 Commonpub integration tests run in fresh PHP processes to exercise its real first-initialization behavior. They cover file/environment precedence, an already initialized application, empty/zero/embedded-equals passwords, canonical `DB_LOGIN`, existing MySQL settings, preserving and completing config files, repeat initialization, environment-only initialization, pre-config list/help, actual file logging, custom temporary paths, development/production metadata caches, mapping-content cache invalidation, unsafe directory collisions, invalid settings, and real generated-model persistence through shared settings.
+
+## MySQL SSL checks
+
+The full existing baseline passed before changes: 224 tests/7,075 assertions on
+PHP 8.5.13/MySQL 8.4.13, and 200 tests/1,967 assertions on host PHP 8.6.0 without
+the MySQL group. The new file/environment configuration tests first reproduced
+missing SSL options. They now cover relative/absolute certificate paths, explicit
+and default verification, invalid boolean values, blank local settings, and
+initialization/generation before deployment-only certificate files exist.
+
+The Compose environment generates short-lived CA, server, and client certificates
+in its own volume. Native regressions create only uniquely named test databases
+and accounts, requiring X509 client authentication. They verify a nonempty negotiated
+cipher and TLS version, generated-model persistence, schema validation, initial
+migration generation, and baselining without replaying schema SQL. Explicitly
+disabled server verification retains TLS for consumers preserving that setting.
+Missing client authentication, missing certificate files, and an untrusted server
+certificate all fail. No production certificates or application databases were used.
+
+Use `docker compose down --volumes` after verification to remove the test certificate
+volume. Repeated runs retain the CA already loaded by the running test server;
+expired certificates stop setup with a cleanup instruction instead of being replaced
+under that server. These tests verify the package's connection behavior, not a
+particular deployment's certificate paths, permissions, or negotiated TLS session.
 
 ## Query guide checks
 

@@ -1,8 +1,8 @@
 FROM php:8.5-cli
 
-# The PHP image already supplies XML, mbstring, and SQLite. Add the MySQL PDO driver.
+# Add the MySQL PDO driver and OpenSSL for disposable database TLS test certificates.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git unzip \
+    && apt-get install -y --no-install-recommends git unzip openssl \
     && docker-php-ext-install -j2 pdo_mysql \
     && rm -rf /var/lib/apt/lists/*
 
