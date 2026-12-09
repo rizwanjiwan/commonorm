@@ -1,0 +1,292 @@
+# commonorm cheat sheet
+
+Run these commands from the **consuming application's root**, with PHP 8.5+ and
+commonorm installed through Composer. Examples use the default `App\Database`
+namespace and directories. Adjust paths and class names for your configuration.
+For installation, see [README.md](README.md#install-in-a-consuming-project).
+
+**Everyday sequence:** edit XML → `build` → `migrations:diff` → review the migration
+→ `migrations:migrate --dry-run` → `migrations:migrate`.
+
+## 1. Create and build a model
+
+### 1.1 Initialize once per application
+
+```sh
+vendor/bin/commonorm init --namespace='App\Database'
+```
+
+Check the shared commonpub `config` file before running database commands. New
+projects default to SQLite at `var/database.sqlite`. For MySQL, configure the
+`DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_LOGIN`, and `DB_PASSWORD`
+settings. Keep credentials out of Git. See [configuration](docs/CONFIGURATION.md).
+
+### 1.2 Create the editable XML mapping
+
+```sh
+vendor/bin/commonorm model:create User --table=users
+```
+
+This creates `schema/App.Database.entities.User.dcm.xml` with an integer primary
+key. Edit it to add fields, for example:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping">
+  <entity name="App\Database\entities\User"
+          table="users"
+          repository-class="App\Database\repositories\UserRepository">
+    <id name="id" column="id" type="integer">
+      <generator strategy="IDENTITY"/>
+    </id>
+    <field name="name" column="name" type="string" length="120" nullable="false"/>
+    <field name="email" column="email" type="string" length="254" nullable="false"/>
+  </entity>
+</doctrine-mapping>
+```
+
+### 1.3 Generate and check the PHP classes
+
+```sh
+vendor/bin/commonorm build
+vendor/bin/commonorm build --check
+```
+
+`build` generates the entity, query, and repository API without opening a database.
+`build --check` writes nothing and exits unsuccessfully if generated output is
+missing or stale. Neither command creates database tables; use section 2 next.
+
+| Default path | How to use it |
+| --- | --- |
+| `schema/*.dcm.xml` | Edit fields, relationships, and physical schema definitions here. |
+| `src/Database/entities/base/UserBase.php` | Generated properties, getters, setters, and constants; rebuilt by `build`. |
+| `src/Database/query/base/UserQueryBase.php` | Generated typed filters and ordering methods; rebuilt by `build`. |
+| `src/Database/repositories/base/UserRepositoryBase.php` | Generated persistence/query entry points; rebuilt by `build`. |
+| `src/Database/entities/User.php` | Created once; add application behavior here. |
+| `src/Database/query/UserQuery.php` | Created once; add application searches here. |
+| `src/Database/repositories/UserRepository.php` | Created once; add application persistence operations here. |
+
+Rebuilds preserve concrete classes. Renaming or removing a model requires reviewing
+obsolete files yourself; generation does not delete application files. Add the
+matching Composer PSR-4 mapping for IDE discovery, such as `"App\\": "src/"`,
+then run `composer dump-autoload`.
+
+### 1.4 Use the model after applying its migration
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use App\Database\entities\User;
+use App\Database\query\UserQuery;
+use rizwanjiwan\commonorm\Runtime\Project;
+
+require __DIR__.'/vendor/autoload.php';
+
+// Bootstrap from the application root and use its configured database manager.
+$project = new Project(__DIR__);
+$manager = $project->getDefaultManager();
+
+$user = (new User())->setName('Ada')->setEmail('ada@example.test');
+User::getRepository($manager)->save($user);
+
+$savedUser = UserQuery::create($manager)->filterByEmail('ada@example.test')->findOne();
+```
+
+Entities use repositories for saving and deleting. For more filters, ordering,
+pagination, and worker manager lifecycle, see [queries](docs/QUERIES.md).
+
+## 2. Build and run migrations
+
+Migration files normally live in `migrations/`. Both SQL and PHP versions use the
+same Doctrine migration history and run in version order. Use the actual generated
+class names; `VersionYYYYMMDDHHMMSS` below is a placeholder.
+
+### 2.1 Initial schema for a new, empty database
+
+After defining the XML and running `build`:
+
+```sh
+vendor/bin/commonorm migrations:diff --from-empty-schema
+# Open the generated file and review its up() and down() SQL.
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+vendor/bin/commonorm orm:validate-schema
+vendor/bin/commonorm migrations:up-to-date
+```
+
+For an **existing Propel database**, follow the [import and baseline guide](docs/MIGRATING-FROM-PROPEL.md)
+instead of executing an initial CREATE TABLE migration over existing tables.
+
+### 2.2 Change a model and generate SQL
+
+For example, add this field inside the existing `User` XML entity:
+
+```xml
+<field name="displayName" column="display_name" type="string" length="120" nullable="true"/>
+```
+
+Then:
+
+```sh
+vendor/bin/commonorm build
+vendor/bin/commonorm migrations:diff
+# Review the generated SQL and give getDescription() a useful description.
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+vendor/bin/commonorm orm:validate-schema
+vendor/bin/commonorm migrations:up-to-date
+```
+
+`migrations:diff` compares the current database with the XML-derived target schema.
+Review pending migrations first: unapplied schema changes can appear again in a
+new diff. SQL is specific to the configured database platform.
+
+MySQL schema changes can commit implicitly. Keep SQL schema changes and subsequent
+PHP data changes in separate versions, with the schema version first. Preserve the
+generated scaffold's transaction settings. Removing an XML model makes its table
+unmanaged; it does not automatically generate a DROP TABLE migration.
+
+### 2.3 Write SQL explicitly
+
+```sh
+vendor/bin/commonorm migrations:generate
+```
+
+Edit the generated class. For example, after the `display_name` column exists,
+replace its `up()` and `down()` methods with:
+
+```php
+/** Fill missing display names using each user's existing name.
+ * @param Schema $schema Database schema supplied by Doctrine.
+ * @return void
+ * @throws \Exception If the queued SQL cannot be executed.
+ */
+public function up(Schema $schema): void
+{
+    $this->addSql('UPDATE users SET display_name = name WHERE display_name IS NULL');
+}
+
+/** Reject reversal because the original null values were not retained.
+ * @param Schema $schema Database schema supplied by Doctrine.
+ * @return void
+ * @throws \Doctrine\Migrations\Exception\IrreversibleMigration Always.
+ */
+public function down(Schema $schema): void
+{
+    $this->throwIrreversibleMigrationException('Original display names were not retained.');
+}
+```
+
+Keep the scaffold's `use Doctrine\DBAL\Schema\Schema;` import and update its
+description. Queue SQL with `addSql()` so Doctrine can preview it. Run it using the
+same `migrations:migrate --dry-run` and `migrations:migrate` sequence.
+
+### 2.4 Execute PHP using typed models
+
+Use this as an **alternative** to the SQL backfill above when the change needs PHP
+logic. The nullable `displayName` field and its schema migration must already exist.
+
+```sh
+vendor/bin/commonorm migrations:generate-data
+```
+
+Keep the generated namespace and class name. Add these imports:
+
+```php
+use App\Database\entities\User;
+use Doctrine\ORM\EntityManagerInterface;
+```
+
+Replace the scaffold's description and `migrateUp()` method with:
+
+```php
+/** Describe the data change in migration status and execution output.
+ * @return string Purpose of this migration.
+ */
+public function getDescription(): string
+{
+    return 'Populate missing user display names from existing names';
+}
+
+/** Fill missing display names after the column has been added.
+ * @param EntityManagerInterface $manager Manager sharing the migration connection and transaction.
+ * @return void
+ * @throws \Exception If querying or saving a user fails.
+ */
+protected function migrateUp(EntityManagerInterface $manager): void
+{
+    $repository = User::getRepository($manager);
+    foreach ($repository->query()->filterByDisplayName(null)->find() as $user) {
+        $user->setDisplayName($user->getName());
+        $repository->save($user);
+    }
+}
+```
+
+The scaffold already imports `EntityManagerInterface`; keep only one copy. Replace
+its placeholder `LogicException` with your implementation. This example loads all
+matching users; plan batching for large datasets.
+
+```sh
+vendor/bin/commonorm migrations:list
+vendor/bin/commonorm migrations:migrate --dry-run
+vendor/bin/commonorm migrations:migrate
+vendor/bin/commonorm migrations:up-to-date
+```
+
+Use the **supplied manager** so writes share the runner's transaction. The
+`DataMigration` base skips `migrateUp()` and `migrateDown()` during a dry run, so a
+preview does not test your PHP business logic. Verify the real change against an
+owned development/test database. Arbitrary PHP writes in ordinary Doctrine
+`up()`, `preUp()`, or `postUp()` methods do not receive this protection.
+
+A failed transactional data migration rolls back and remains pending. Writes are
+not retried automatically. Rollback is irreversible by default; implement a
+documented `migrateDown(EntityManagerInterface $manager): void` only if you can
+safely restore the prior values. Generate sequential versions at different seconds
+if the CLI reports a timestamp collision.
+
+## 3. Key commands
+
+| Command after `vendor/bin/commonorm` | Purpose |
+| --- | --- |
+| `list` | List available commands. |
+| `COMMAND --help` | Show a command's arguments and options. |
+| `init --namespace='App\Database'` | Create or complete shared configuration and directories. |
+| `model:create User --table=users` | Create a model's editable XML mapping. |
+| `build` | Regenerate PHP bases and create missing concrete classes. |
+| `build --check` | Check generated output without writing files. |
+| `orm:info` | List mapped entities. |
+| `orm:mapping:describe 'App\Database\entities\User'` | Inspect one entity's mapping. |
+| `orm:validate-schema --skip-sync` | Validate mappings without checking database schema synchronization. |
+| `orm:validate-schema -v` | Validate mappings and schema; print SQL differences. |
+| `orm:schema-tool:update --dump-sql` | Preview physical schema differences. |
+| `orm:schema-tool:create --dump-sql` | Preview table creation for an empty database. |
+| `migrations:diff` | Generate SQL from database/mapping differences. |
+| `migrations:diff --from-empty-schema` | Generate a complete initial schema migration. |
+| `migrations:generate` | Create a blank SQL migration. |
+| `migrations:generate-data` | Create a PHP data migration with dry-run protection. |
+| `migrations:status` | Show migration configuration and execution summary. |
+| `migrations:list` | List versions and their execution status. |
+| `migrations:migrate --dry-run` | Preview pending versions; skip protected PHP data methods. |
+| `migrations:migrate` | Apply all pending migrations through the latest version. |
+| `migrations:migrate 'App\Database\migrations\VersionYYYYMMDDHHMMSS'` | Migrate forward or backward to a specific version. |
+| `migrations:migrate prev --dry-run` | Preview rollback to the previous version. |
+| `migrations:migrate prev` | Run rollback after reviewing the affected `down()` implementation. |
+| `migrations:up-to-date` | Check whether migration versions are pending; does not check schema drift. |
+| `fixtures:create ExampleFixture` | Create a fixture class. |
+| `fixtures:load` | Load fixtures, appending by default. |
+| `fixtures:load --purge` | Remove mapped table data before loading fixtures. |
+| `propel:import schema.xml` | Import supported Propel definitions into standard XML. |
+| `propel:baseline 'App\Database\migrations\VersionYYYYMMDDHHMMSS'` | Verify an existing imported schema and record its reviewed initial version without executing it. |
+
+Use migrations for deployed databases. Schema-tool creation is useful for empty,
+disposable databases. A rollback may discard data; inspect its implementation
+before executing it. Commit reviewed XML, generated PHP, concrete application
+classes, and migration files together with the application change.
+
+For package development in this commonorm checkout, use `php bin/commonorm` when
+inspecting CLI help and run `composer test -- --exclude-group mysql` for the
+non-MySQL suite. Model examples above belong in a consuming application.
