@@ -332,8 +332,12 @@ abstract class Query
         return $copy->query->getQuery()->getScalarResult() !== [];
     }
 
-    /** Count matching models independently of any prior limit or page.
-     * @return int Matching model count.
+    /** Count matching root identities in the database independently of ordering, offset, or limit.
+     * Doctrine's output walker counts complete scalar and owning-association composite identifiers
+     * without loading models or transferring identifier lists to PHP. Filters, joins, typed bindings,
+     * and completed named groups remain on the execution clone. Custom GROUP BY/HAVING queries use
+     * Doctrine's grouped-result count. Composite-root collection entity pagination remains unsupported.
+     * @return int Distinct matching root count, or result-group count for a grouped query.
      * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If the count query fails.
      */
@@ -341,16 +345,6 @@ abstract class Query
     {
         $copy = clone $this;
         $copy->query->setFirstResult(0)->setMaxResults(null)->resetDQLPart('orderBy');
-        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
-        if (count($metadata->getIdentifierFieldNames()) > 1) {
-            // Doctrine's count walker cannot count composite identifiers. Hydrate only their scalar keys.
-            $fields = [];
-            foreach ($metadata->getIdentifierFieldNames() as $field) {
-                $fields[] = $metadata->hasAssociation($field) ? 'IDENTITY(e.'.$field.')' : 'e.'.$field;
-            }
-            $copy->query->select(...$fields)->distinct();
-            return count($copy->query->getQuery()->getScalarResult());
-        }
         return (new OffsetPaginator($this->joinsCollection))->getTotalCount($copy->query);
     }
 

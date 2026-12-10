@@ -622,7 +622,7 @@ The default direction is `ASC`. The ID term provides a stable tie-breaker for eq
 | `findOne()` | First `User` or null; applies a one-row limit on a clone |
 | `requireOne()` | First matching `User`; throws `UnexpectedValueException` when none match |
 | `exists()` | Boolean from one scalar SELECT, limited to one row; loads no entities |
-| `count()` | Integer count of matches, ignoring ordering and limits on a clone |
+| `count()` | Database count of distinct root identities, ignoring ordering, offset, and limit on a clone |
 | `paginate($page, $pageSize)` | A typed `Page<User>` with results and total count |
 | `delete()` | Number of matching root models removed through Doctrine, followed by one flush |
 | `deleteBulk()` | Actual root rows deleted from an explicit bounded identifier window, without loading entities or flushing |
@@ -639,7 +639,9 @@ It selects only scalar identifier columns, including all components of a composi
 
 Like `findOne()`, `exists()` applies its own one-row limit even when the source has `limit(0)`. It retains an offset set by a concrete query. With ordinary joins, that offset skips SQL rows; `distinct()` skips distinct root rows, and `withCollectionPagination()` skips distinct root identifiers. The check executes directly without the collection paginator. Ordering is omitted on the execution clone because changing row order cannot affect whether any row remains after the offset. The source query's ordering, offset, limit, selections, and bindings stay unchanged. An unfinished named group raises the existing `LogicException` before SQL executes.
 
-For composite identifiers, the current count implementation loads distinct scalar identifier rows and counts them in PHP. Account for that cost in large specialized queries.
+`count()` uses Doctrine's database count through `OffsetPaginator` and its count output walker. It returns one scalar count without loading entities or transferring a list of identifiers to PHP. Single-column keys, scalar composite keys, and supported owning-association composite keys use this same path. Complete identifiers remain distinct: `(17, 1)`, `(17, 2)`, and `(22, 1)` count as three models, even when a join repeats their rows. Filters, typed bindings, completed named groups, and joins remain effective. Ordering, offset, and limit (including `limit(0)`) are ignored only on the execution clone; the source query and its bindings remain unchanged. Custom queries with `GROUP BY`/`HAVING` use Doctrine's count of matching result groups.
+
+This count support does not change composite-root collection pagination. Its limited entity-loading path still requires a single-column root identifier, as described below.
 
 ## Pagination, limits, and clones
 
