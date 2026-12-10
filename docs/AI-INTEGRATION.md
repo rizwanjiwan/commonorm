@@ -115,6 +115,25 @@ Generated model properties are explicitly declared and typed. The concrete entit
    report DTOs. Do not invent public SQL fragments, result arrays, custom hydrators, or entity persistence
    methods on report builders. See [aggregate reports](AGGREGATES.md) for schema and before/after examples.
 
+## Large-result iteration
+
+1. Use `iterate()` for one SELECT with incremental entity hydration, or `batches($batchSize)`
+   for bounded keyset SELECTs without COUNT/OFFSET. Both snapshot complete application predicates
+   and bindings at call time, execute lazily, and preserve the source query and total `limit()`.
+2. Use a dedicated read manager. Neither API flushes, clears, detaches, or closes it. Explicitly
+   clear it and release batch/model/lookup references. Exhaust or release streaming iterators to
+   free their results. A driver can buffer an entire `iterate()` SELECT. Batches include one
+   lookahead root; eager mappings, listeners, logging, and output buffers can add other costs.
+3. Batches require a single scalar integer/string key and supported nonnullable root-field sorting.
+   A missing primary key is appended ASC as a tie breaker. Keep sort fields immutable during
+   traversal. No fixed snapshot, durable resume token, automatic retry, or collection fetching is
+   implied. Both APIs reject grouped/scalar/partial reads, offsets, arbitrary/multiplying joins,
+   inheritance, indexing, hints, and unfinished scopes. See [iteration](QUERIES.md#large-result-iteration).
+4. Preserve root and related authorization on a fresh manager; enabled Doctrine filters do not
+   transfer from another manager automatically. Keep those filters unchanged while traversing.
+   The [tested CSV example](examples/export-report-rows.php) owns its separate read connection,
+   bounds related lookups, checks output failures, and releases resources without touching caller writes.
+
 ## Enums, dates, and defaults
 
 Enum labels are public scalar constants on generated entity bases. Each column also has an ordered `..._VALUES` list and `..._TYPE` identifier. Preserve the exact original order and stored ordinals. Never substitute physical column-name constants for public enum values.

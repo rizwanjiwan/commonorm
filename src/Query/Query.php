@@ -37,6 +37,9 @@ abstract class Query
     /** Stay below SQLite's legacy 999-variable limit and keep composite OR expressions bounded. */
     private const int BULK_DELETE_PARAMETER_LIMIT = 900;
 
+    /** Default root window; cursor pagination reads one additional root to detect another batch. */
+    private const int DEFAULT_BATCH_SIZE = 500;
+
     protected readonly EntityManagerInterface $entityManager;
     protected QueryBuilder $query;
     /** Generated filters use this alias; ordinary queries retain the established e alias. */
@@ -137,6 +140,135 @@ abstract class Query
             return (new OffsetPaginator(true))->paginate($this->query, new Window($this->query->getFirstResult(), $limit))->getItems();
         }
         return $this->query->getQuery()->getResult();
+    }
+
+    /** Hydrate models one at a time from one SELECT on an independent query snapshot.
+     * Execution starts when consumed. Models remain managed; release them explicitly on a dedicated
+     * read manager to bound tracking. The driver may buffer the entire result. Exhaust or release the
+     * iterator to free its result cursor, including after early termination. This never flushes,
+     * clears, detaches, closes the manager, or changes the source query. Owning to-one joins may fetch.
+     * @return iterable<int, T> Single-pass models respecting the source ordering and total limit.
+     * @throws LogicException If scopes, selections, joins, or other query shape are unsupported.
+     * @throws \Exception If metadata loading, SQL execution, or hydration fails.
+     */
+    public function iterate(): iterable
+    {
+        $copy = clone $this;
+        $copy->prepareIteration(false);
+        return $copy->iterateModels();
+    }
+
+    /** Read forward through bounded SELECTs without COUNT or OFFSET queries.
+     * Each SELECT reads at most batchSize + 1 roots. A single integer/string scalar primary key
+     * completes nonnullable root-field ordering, defaulting to primary-key ASC. The source limit caps
+     * the total returned models. Continuation values are captured before yielding, so caller edits
+     * cannot change the next cursor. Concurrent database changes are not a fixed snapshot; keep
+     * ordering fields immutable during traversal. The caller must clear a dedicated read manager
+     * and release each batch to bound tracking. No manager state or transaction is changed here.
+     * @param int $batchSize Positive root window smaller than PHP_INT_MAX to allow one lookahead row.
+     * @return iterable<int, list<T>> Single-pass, nonempty model batches; empty input yields no batches.
+     * @throws InvalidArgumentException If the batch size cannot accommodate a lookahead row.
+     * @throws LogicException If scopes, keys, ordering, selections, joins, or query shape are unsupported.
+     * @throws \Exception If metadata loading, SQL execution, conversion, or hydration fails.
+     */
+    public function batches(int $batchSize = self::DEFAULT_BATCH_SIZE): iterable
+    {
+        $copy = clone $this;
+        $copy->prepareIteration(true);
+        return new BatchIterator($copy->query, $batchSize);
+    }
+
+    /** Validate entity traversal without changing selections, bindings, or accepted join conditions.
+     * Both paths require one complete root and mapped owning to-one joins. Batches additionally
+     * require an unambiguous scalar cursor and comparable nonnullable root fields. Keeping this
+     * validation local avoids changing the separate rules for aggregates and bulk deletion.
+     * @param bool $batched Whether to validate and complete keyset ordering on this execution clone.
+     * @return void
+     * @throws LogicException If the source shape or cursor ordering is unsupported.
+     * @throws \Exception If root or joined metadata cannot be loaded.
+     */
+    private function prepareIteration(bool $batched): void
+    {
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        $roots = $this->query->getDQLPart('from');
+        if ($this->joinsCollection || !str_starts_with($this->query->getDQL(), 'SELECT ')
+            || count($roots) !== 1 || !$roots[0] instanceof From || $roots[0]->getAlias() !== $this->rootAlias
+            || $roots[0]->getFrom() !== static::modelClass() || $roots[0]->getIndexBy() !== null
+            || $this->query->getFirstResult() !== 0 || ($this->query->getMaxResults() ?? 0) < 0
+            || !$metadata->isInheritanceTypeNone() || $this->query->getDQLPart('groupBy') !== []
+            || $this->query->getDQLPart('having') !== null || $this->query->getHints() !== []) {
+            throw new LogicException('Iteration requires a single-root entity SELECT without offsets, collection pagination, grouping, indexing, inheritance, or query hints.');
+        }
+        $aliases = [$this->rootAlias => $metadata];
+        foreach ($this->query->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) {
+                if (!$join instanceof Join || $join->getIndexBy() !== null) {
+                    throw new LogicException('Iteration supports only mapped owning to-one joins without indexing.');
+                }
+                $path = explode('.', $join->getJoin());
+                $parent = $aliases[$path[0]] ?? null;
+                if (count($path) !== 2 || $parent === null || !$parent->hasAssociation($path[1])
+                    || !$parent->getAssociationMapping($path[1])->isToOneOwningSide()) {
+                    throw new LogicException('Iteration supports only mapped owning to-one joins without indexing.');
+                }
+                $aliases[$join->getAlias()] = $this->entityManager->getClassMetadata($parent->getAssociationTargetClass($path[1]));
+            }
+        }
+        $selected = [];
+        foreach ($this->query->getDQLPart('select') as $selection) {
+            foreach ($selection->getParts() as $part) {
+                if (!isset($aliases[$part])) { throw new LogicException('Iteration requires complete root and joined-entity selections.'); }
+                $selected[$part] = true;
+            }
+        }
+        if (!isset($selected[$this->rootAlias])) { throw new LogicException('Iteration must select the complete root entity.'); }
+
+        if ($batched) {
+            $keys = $metadata->getIdentifierFieldNames();
+            $keyTypes = [Types::SMALLINT, Types::INTEGER, Types::BIGINT, Types::STRING, Types::ASCII_STRING, Types::GUID];
+            if (count($keys) !== 1 || !$metadata->hasField($keys[0]) || $metadata->getFieldMapping($keys[0])->enumType !== null
+                || !in_array($metadata->getTypeOfField($keys[0]), $keyTypes, true)) {
+                throw new LogicException('Batches require a single integer/string scalar primary key.');
+            }
+            foreach ($this->query->getParameters() as $parameter) {
+                if (str_starts_with((string) $parameter->getName(), 'dctrn_cursor_')) {
+                    throw new LogicException('Batch query parameters cannot use Doctrine\'s reserved dctrn_cursor_ prefix.');
+                }
+            }
+            $ordered = [];
+            // Doctrine infers cursor binding types from converted PHP values. Float-to-string
+            // rounding (also possible for SQLite NUMERIC/DECIMAL storage) can move a pivot and
+            // repeat/skip rows, so approximate numeric ordering is deliberately excluded here.
+            $sortTypes = [...$keyTypes, Types::BOOLEAN,
+                Types::DATE_MUTABLE, Types::DATE_IMMUTABLE, Types::DATETIME_MUTABLE, Types::DATETIME_IMMUTABLE,
+                Types::DATETIMETZ_MUTABLE, Types::DATETIMETZ_IMMUTABLE, Types::TIME_MUTABLE, Types::TIME_IMMUTABLE];
+            foreach ($this->query->getDQLPart('orderBy') as $ordering) {
+                if (!$ordering instanceof OrderBy) { throw new LogicException('Batches require nonnullable mapped root-field ordering.'); }
+                foreach ($ordering->getParts() as $part) {
+                    if (!preg_match('/^'.preg_quote($this->rootAlias, '/').'\.([A-Za-z_][A-Za-z0-9_]*) (ASC|DESC)$/D', $part, $match)
+                        || !$metadata->hasField($match[1])) {
+                        throw new LogicException('Batches require nonnullable mapped root-field ordering.');
+                    }
+                    $field = $metadata->getFieldMapping($match[1]);
+                    if ($field->nullable || $field->enumType !== null || isset($ordered[$match[1]])
+                        || !in_array($field->type, $sortTypes, true)) {
+                        throw new LogicException('Batches require distinct, nonnullable root fields with supported scalar ordering types.');
+                    }
+                    $ordered[$match[1]] = true;
+                }
+            }
+            if (!isset($ordered[$keys[0]])) { $this->query->addOrderBy($this->rootAlias.'.'.$keys[0], 'ASC'); }
+        }
+    }
+
+    /** Defer opening the single result until consumption and delegate cursor cleanup to Doctrine.
+     * The inner generator frees its DBAL result in finally when exhausted, failed, or released.
+     * @return iterable<int, T> Models from this validated snapshot; a zero limit executes no SELECT.
+     * @throws \Exception If query execution or hydration fails.
+     */
+    private function iterateModels(): iterable
+    {
+        if ($this->query->getMaxResults() !== 0) { yield from $this->query->getQuery()->toIterable(); }
     }
 
     /** Remove matching models through Doctrine so lifecycle hooks and mapped cascades still run.

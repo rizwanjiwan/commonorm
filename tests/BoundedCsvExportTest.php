@@ -116,27 +116,27 @@ class BoundedCsvExportTest extends PackageTestCase
             ['22', 'Fourth', 'West'],
             ['40', 'Fifth', 'South'],
         ], $this->csvRows());
-        self::assertSame([0, 7, 11, 22, 40], $this->probe->rootIds);
+        self::assertSame([0, 7, 11, 11, 22, 40, 40], $this->probe->rootIds, 'Lookahead roots are hydrated again after the explicit per-batch clear.');
         self::assertSame([101, 202, 101, 303, 202], $this->probe->ownerIds);
         self::assertCount(3, $this->probe->rootReads);
         self::assertSame(0, $this->probe->rootReads[0]->writtenRows);
         self::assertSame(2, $this->probe->rootReads[1]->writtenRows);
         self::assertSame(4, $this->probe->rootReads[2]->writtenRows);
-        self::assertLessThanOrEqual(4, $this->probe->peakManagedEntities);
+        self::assertLessThanOrEqual(5, $this->probe->peakManagedEntities);
         $this->assertQueryShape(3, 3, 1, 2);
         $this->assertReleased();
     }
 
-    /** An exact batch multiple uses one final bounded empty SELECT and performs no unnecessary owner read.
+    /** An exact batch multiple uses lookahead to stop without an empty SELECT or extra owner read.
      * @return void
      * @throws \Exception If the example fails.
      */
-    public function testExactBatchMultipleUsesOnlyOneFinalEmptyRead(): void
+    public function testExactBatchMultipleNeedsNoFinalEmptyRead(): void
     {
         self::assertSame(4, $this->export(2));
-        self::assertSame([3, 15, 30, 50], $this->probe->rootIds);
+        self::assertSame([3, 15, 30, 30, 50], $this->probe->rootIds);
         self::assertSame([404, 404], $this->probe->ownerIds, 'Repeated batch owner IDs must deduplicate.');
-        $this->assertQueryShape(3, 2, 2, 2);
+        $this->assertQueryShape(2, 2, 2, 2);
         $this->assertReleased();
     }
 
@@ -174,14 +174,14 @@ class BoundedCsvExportTest extends PackageTestCase
     public static function rowCaps(): iterable
     {
         yield 'before rows' => [0, [], []];
-        yield 'inside first chunk' => [1, [0], [1]];
-        yield 'inside later chunk' => [3, [0, 7, 11], [2, 1]];
+        yield 'inside first chunk' => [1, [0, 7], [2]];
+        yield 'inside later chunk' => [3, [0, 7, 11, 11, 22], [3, 2]];
     }
 
     /** An explicit cap reduces the final SQL limit and exits without fetching a subsequent batch.
      * @param int $cap Maximum rows to emit.
-     * @param list<int> $expectedIds Independently expected root identities.
-     * @param list<int> $limits Expected root SQL limits in order.
+     * @param list<int> $expectedIds Independently expected hydrated roots, including lookahead.
+     * @param list<int> $limits Expected root SQL limits in order, including lookahead.
      * @return void
      * @throws \Exception If the example fails.
      */
@@ -403,6 +403,7 @@ class BoundedCsvExportTest extends PackageTestCase
     {
         yield 'zero batch' => [0, null];
         yield 'negative batch' => [-1, null];
+        yield 'overflowing lookahead' => [PHP_INT_MAX, null];
         yield 'negative cap' => [2, -1];
     }
 
@@ -479,7 +480,7 @@ class BoundedCsvExportTest extends PackageTestCase
      * @param int $rootCount Expected root SELECTs.
      * @param int $ownerCount Expected related SELECTs.
      * @param int $tenantId Authorized tenant parameter required on every root read.
-     * @param int $limit Expected maximum root SQL limit.
+     * @param int $limit Expected returned-root bound; SQL includes one lookahead root.
      * @return void
      */
     private function assertQueryShape(int $rootCount, int $ownerCount, int $tenantId, int $limit): void
@@ -503,7 +504,7 @@ class BoundedCsvExportTest extends PackageTestCase
             self::assertSame($tenantId, array_values($record->context['params'])[0]);
             self::assertStringContainsString('ORDER BY', $sql);
             self::assertMatchesRegularExpression('/ORDER BY \w+\.id ASC/', $sql);
-            self::assertStringContainsString('LIMIT '.$limit, $sql);
+            self::assertStringContainsString('LIMIT '.($limit + 1), $sql);
             self::assertSame($index > 0, str_contains($sql, '.id > ?'));
             self::assertCount($index === 0 ? 1 : 2, $record->context['params']);
         }

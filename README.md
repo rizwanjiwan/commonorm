@@ -134,7 +134,10 @@ strings; empty-input and nullable-column results require nullable DTO parameters
 result types, supported joins, and MySQL/SQLite precision limits. Rebuild generated bases and
 `query/aggregate/` after upgrading; concrete classes are preserved.
 
-For large CSV reports, the [bounded export guide](docs/QUERIES.md#bounded-csv-exports)
+For large results, `iterate()` hydrates one SELECT incrementally; `batches(500)` reads
+bounded keyset windows without COUNT or OFFSET. Both preserve complete query predicates
+and leave manager cleanup explicit. See [iteration and its limits](docs/QUERIES.md#large-result-iteration).
+For CSV reports, the [bounded export guide](docs/QUERIES.md#bounded-csv-exports)
 and its [tested application example](docs/examples/export-report-rows.php) show
 authorized integer-ID batches, related lookups, immediate row writes, and owned
 resource cleanup. They also describe concurrency and buffering limits, and the

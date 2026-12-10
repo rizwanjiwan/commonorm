@@ -182,11 +182,119 @@ A new model with all composite ID components explicitly supplied can use
 it. Do not persist the original object after native `save()` as if it were new.
 See [the complete composite-ID contract](SCHEMA.md#generated-composite-identifiers).
 
+## Large-result iteration
+
+Generated entity queries inherit two single-pass read methods. Both snapshot complete query
+conditions and parameter bindings when called, then execute only when consumed. Neither method
+changes the source query or flushes, clears, detaches, or closes its manager.
+
+| Method | SQL | Important memory limits |
+| --- | --- | --- |
+| `iterate()` | One SELECT; zero for `limit(0)` | Models hydrate individually. The driver may buffer the complete result, and Doctrine tracks returned models until explicitly released. |
+| `batches(500)` | One SELECT per batch, without COUNT or OFFSET | Reads at most 501 roots per SELECT, including lookahead. Clear a dedicated manager and release application references between batches. |
+
+### Read bounded batches
+
+Each later SELECT starts after the last batch's ordering values instead of skipping earlier
+rows with OFFSET. This is commonly called keyset pagination.
+
+For this example, `ReportRow` has integer primary key `id`, integer `tenantId`, string `label`,
+nonnullable `createdAt`, and an owning `owner` association to `User(id, name)`. An index on
+`(tenant_id, id)` supports the filtered ID traversal. Add `(tenant_id, created_at, id)` when
+using date ordering. The application owns `$output`, an already opened output stream, and
+validates its writes at its existing error boundary.
+
+```php
+$readManager = $project->createManager();
+$readConnection = $readManager->getConnection();
+try {
+    // Apply authorization explicitly; a fresh manager does not inherit caller-enabled filters.
+    $query = ReportRowQuery::create($readManager)
+        ->filterByTenantId($authorizedTenantId)
+        ->joinOwner(fetch: true)
+        ->orderById();
+
+    foreach ($query->batches(batchSize: 500) as $rows) {
+        foreach ($rows as $row) {
+            fputcsv($output, [$row->getId(), $row->getLabel(), $row->getOwner()->getName()], ',', '"', '');
+        }
+        $readManager->clear();
+        unset($rows, $row);
+    }
+} finally {
+    try { $readManager->close(); }
+    finally { $readConnection->close(); }
+}
+```
+
+The complete [CSV example](examples/export-report-rows.php) also checks incomplete output writes
+and owns its output cleanup. Its owner ID is a scalar, so it uses one bounded related lookup
+per batch instead of a fetch join. Fetching supported owning to-one associations in `batches()`
+does not require an identifier-window query or a separate SELECT per owner.
+
+`batches()` accepts one scalar integer/string primary key, including GUID and mapped BIGINT
+keys. Values retain their mapped representation; string IDs are never cast to integers.
+Without explicit ordering, it uses primary-key ASC. Explicit ordering must use distinct,
+nonnullable root fields with comparable scalar types: integers, strings/GUIDs, booleans,
+and mapped date/time values. A missing primary key is appended ASC
+as the final tie breaker, including after descending fields. Decimal, floating-point, native enum,
+and custom DBAL ordering types are not supported. The current paginator can round numeric pivots
+when binding them, especially with SQLite decimal storage; rejecting those sorts avoids skipped
+or repeated rows. Use `iterate()` for those orderings. `orderByCreatedAt()` can traverse tied dates
+without losing rows. `orderById(SortDirection::DESC)` traverses identifiers in reverse.
+
+`limit(1200)->batches(500)` returns at most 1,200 models in batches of 500, 500, and 200.
+SQL windows include one lookahead root, even in the last capped batch. A positive batch size
+below `PHP_INT_MAX` is required. Empty input yields no batches. Five matches with size two
+use three SELECTs; four matches use two. Lookahead roots may be hydrated again after a clear.
+The iterator captures continuation values before returning a batch, so edits to those returned
+models cannot move its cursor. Database changes remain visible according to transaction isolation;
+keep ordering fields immutable during traversal. This establishes no fixed snapshot or durable
+resume/checkpoint contract. Do not change enabled Doctrine filters while consuming the iterator.
+
+### Read a single SELECT incrementally
+
+```php
+$iterator = ReportRowQuery::create($readManager)
+    ->filterByTenantId($authorizedTenantId)
+    ->joinOwner(fetch: true)
+    ->orderById()
+    ->iterate();
+try {
+    foreach ($iterator as $row) {
+        fputcsv($output, [$row->getId(), $row->getLabel(), $row->getOwner()->getName()], ',', '"', '');
+        // This dedicated read manager has no writes to preserve; release tracked models explicitly.
+        $readManager->clear();
+        unset($row);
+    }
+} finally {
+    // Release an unfinished iterator too, for example after an output exception or early return.
+    unset($iterator);
+}
+```
+
+The caller still owns manager, connection, and output cleanup, as in the bounded example.
+`iterate()` avoids repeated round trips and does not require keyset-compatible ordering or a
+single-column identifier. It does not establish bounded driver memory. Choose `batches()` when
+bounded SQL results matter, especially with buffered database drivers or batch related lookups.
+Avoid issuing other queries on a connection with an unbuffered streaming result still open.
+
+Both APIs require one complete root entity and only mapped owning to-one joins. They reject
+collection pagination, collection/arbitrary joins, partial/scalar selections, GROUP BY/HAVING,
+offsets, indexed results, inheritance, query hints, and unfinished relationship/OR scopes.
+`batches()` additionally rejects composite/association identifiers and nullable, related-field,
+computed, repeated, or unsupported-type ordering. Custom batch bindings cannot use Doctrine's
+reserved `dctrn_cursor_` prefix. Unsupported shapes fail before a SELECT or partial output.
+Batch iteration cannot rewind; start a new call to traverse again. Release the iterator and
+application-held models after early termination. Eager mappings/listeners can add SQL and objects
+outside these bounds. Keep query logs and output buffers bounded too. Rebuild generated bases
+to refresh their inherited API documentation; concrete queries are preserved.
+
 ## Bounded CSV exports
 
 Use the complete [CSV export example](examples/export-report-rows.php) when a
 report can read roots in ascending immutable integer-ID order. It uses the
-existing generated query and batch-lookup methods. Copy it into the application
+generated `batches()` and batch-lookup methods. Copy it into the application
 and adapt the namespace, models, authorization, and CSV fields together. It is
 an application example, outside the package's public runtime API.
 
@@ -237,20 +345,20 @@ The example performs these steps:
    a connection. This must return a fresh manager and a separate connection.
    The package factory does so. A concrete application factory must preserve
    that ownership policy when using this example.
-2. Write the header. Read roots with `filterByTenantId()`, `orderById()`, and
-   `limit()`. Starting at the second batch, add
-   `filterById($lastId, Comparison::GREATER_THAN)`. A null initial cursor includes
-   valid zero or negative IDs. Every new root query reapplies authorization.
+2. Write the header. Build one query with `filterByTenantId()`, `orderById()`, and
+   `limit($maxRows)`, then iterate `batches($batchSize)`. The iterator owns the
+   continuation and includes valid zero or negative IDs. Every SELECT retains
+   authorization and reads one extra root to detect whether another batch exists.
 3. Collect only that batch's owner keys and call `findPks()`. Write each CSV
    record immediately. A scratch stream holds only one encoded row so the
    number of copied bytes can be checked for incomplete output writes. CSV
    quoting uses `fputcsv()` with an explicit empty escape string and CRLF line
-   endings. The last-emitted ID advances after the output accepts the row.
-4. Clear only the dedicated manager, then unset the root list, lookup, query,
+   endings. Count a row only after the output accepts it.
+4. Clear only the dedicated manager, then unset the root list, lookup,
    keys, and loop variables. Doctrine's `clear()` alone does not free objects
    still held by application variables. The next batch starts without those
    references. Each related lookup is rebuilt for the new batch.
-5. Stop at a partial/empty batch or the explicit row cap. Flush and close the
+5. Stop when the iterator reaches the end or the explicit row cap. Flush and close the
    output. A `finally` block closes the row buffer, manager, connection, and any
    still-open output on success, exceptions, and early termination.
 
@@ -264,8 +372,8 @@ its cleanup closes the connection it owns.
 
 For five matching rows and a batch size of two, the independent fixture uses
 three root SELECTs and three owner SELECTs. The first two rows are written
-before the second root read. An exact multiple uses one final empty root read;
-no owner read follows an empty batch. Integer owner keys deduplicate, and
+before the second root read. An exact multiple needs no final empty root read;
+no owner read follows an empty input. Integer owner keys deduplicate, and
 `findPks()` splits more than 900 unique keys into its existing bounded parameter
 chunks. These query counts assume the example's mappings and no listeners or
 eager relationships that issue their own SQL.
@@ -308,7 +416,8 @@ eager relationships that issue their own SQL.
 
 ### Supported bounds and unsupported shapes
 
-The root batch contains at most `batchSize` models. Owner IDs and the owner
+The returned root batch contains at most `batchSize` models; each SELECT can
+hydrate one additional lookahead root. Owner IDs and the owner
 lookup are proportional to that batch, and only one serialized CSV row is
 buffered by the example. Field sizes still matter: one enormous text value can
 consume substantial memory. Test observers retain SQL and CSV only to verify
@@ -317,11 +426,12 @@ the consuming export.
 
 The same approach can use supported to-one fetches when they preserve one row
 per root and their related objects remain bounded and are released. This
-example tests root-only reads and a separate bounded owner lookup. Composite,
-string, BIGINT-string, mutable, or nonunique cursor keys; descending order;
-user-selected sorts; aggregate/grouped reads; and root-multiplying collection
-fetches need a separately designed ordering and continuation rule. Do not
-substitute them into this integer cursor loop unchanged.
+example tests root-only reads and a separate bounded owner lookup. The public
+`batches()` method also supports string/BIGINT keys, descending order, and
+supported root-field sorts, as described above. This particular export's model
+and lookup declarations remain integer-specific; adapt those contracts together.
+Composite keys, mutable ordering, aggregate/grouped reads, and root-multiplying
+collection fetches are outside this example's supported traversal.
 
 Fetching complete children with `findByOwnerIds()` bounds the number of owner
 keys, not the number of children. One owner may have millions of children, so a

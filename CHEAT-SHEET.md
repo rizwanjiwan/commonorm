@@ -312,6 +312,28 @@ normally go in WHERE; `asJoinCondition()` explicitly uses ON and requires a nonf
 join. `end()` returns void. Rebuild related scopes and the generated `JoinType` enum with
 query bases. The guide covers aliases, optional paths, supported shapes, and naming changes.
 
+### 1.10 Iterate large results
+
+Use a dedicated read manager and release each batch after processing:
+
+```php
+$query = ReportRowQuery::create($readManager)->filterByTenantId($authorizedTenantId);
+foreach ($query->orderById()->limit(1200)->batches(batchSize: 500) as $rows) {
+    foreach ($rows as $row) {
+        // Write or process this model without retaining every output row.
+    }
+    $readManager->clear();
+    unset($rows, $row);
+}
+```
+
+This caps the total at 1,200 models and reads at most 501 roots per SELECT, without COUNT
+or OFFSET. A single scalar key completes nonnullable root-field ordering. Owning to-one
+fetches are supported. `iterate()` instead uses one SELECT and incremental hydration;
+the driver may buffer the full result. Neither API flushes or clears automatically.
+The caller owns manager, connection, and iterator cleanup. See [iteration](docs/QUERIES.md#large-result-iteration)
+for supported shapes and the [complete CSV example](docs/examples/export-report-rows.php).
+
 ## 2. Build and run migrations
 
 Migration files normally live in `migrations/`. Both SQL and PHP versions use the
