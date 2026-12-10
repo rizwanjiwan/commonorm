@@ -86,6 +86,15 @@ MySQL leaves its original physical definitions intact. SQLite qualifies index na
 
 Generated repositories use the manager's existing DBAL connection to insert the non-generated values and retrieve the native ID on both MySQL and SQLite. They keep caller transactions intact and assign the returned value to the original model. Initial insertion remains outside ORM's unit of work and insert hooks; subsequent managed updates/removal require reloading by the complete identifier. No allocator table or application fixture workaround is needed. Rolled-back objects must be discarded because their PHP identifiers cannot be rolled back.
 
+The shared repository's model-validated `persist()` delegates to Doctrine without
+flushing; `save()` retains its immediate manager-wide flush. Generated composite
+repositories reject deferred persistence when the native component is missing.
+Complete explicitly supplied identifiers and reloaded managed models use
+ordinary deferred ORM persistence. Callers own bounded reads, related-model
+preloads, flush/clear boundaries, and transaction resolution; no callback batch
+framework or write replay is introduced. See [the public persistence
+contract](QUERIES.md#deferred-persistence-and-bounded-imports).
+
 Legacy SQLite tables with native integer primary keys can support insertion before they contain the full-identifier unique index. The missing index is a real schema difference. Native migration generation exposes it for review, and follow-up diffs must be empty after application. Former package tables with physical composite keys require a reviewed key conversion. Duplicate IDs across different complete identifiers block that conversion; the package does not renumber them. SQLite's stronger global integer-ID uniqueness is an explicit platform limit. See [the schema guide](SCHEMA.md#generated-composite-identifiers).
 
 The Propel importer preserves explicit temporal defaults and physical DATETIME/TIMESTAMP `sqlType` overrides through existing DBAL types and standard Doctrine options. Requiredness never implies a default. Logical TIMESTAMP without a physical override remains a reported provisional translation; existing DDL must establish historical storage. For MySQL source context, the importer also writes Propel-derived supporting foreign-key index names using original column order and leftmost index coverage, including primary and unique keys. This is a one-time import translation; runtime schema generation still uses the standard XML and provider. Schema details omitted from XML require consumer mapping reconciliation before baselining.

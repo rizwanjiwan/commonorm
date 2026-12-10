@@ -195,7 +195,27 @@ abstract class Repository extends EntityRepository
         return new ChildLookup($type, $ids, $childrenByKey);
     }
 
-    /** Persist one model and flush its manager's unit of work.
+    /** Register one new or managed model without flushing the owning manager.
+     * Uses Doctrine's normal persistence rules, including prePersist callbacks and explicit
+     * mapping cascades. New IDENTITY models receive their generated identifiers at flush.
+     * The caller owns flush/clear boundaries and any transaction; this method does not commit,
+     * retry writes, or flush unrelated pending work. Do not supply detached models after clear
+     * or manager replacement. Generated composite identifiers have a stricter override.
+     * @param T $model New or managed model belonging to this repository.
+     * @return void
+     * @throws TypeError If a different entity is supplied.
+     * @throws \Exception If Doctrine rejects the model, mapping, or closed manager.
+     */
+    public function persist(EntityInterface $model): void
+    {
+        $this->assertModel($model);
+        $this->entityManager->persist($model);
+    }
+
+    /** Persist one model and immediately flush its manager's entire unit of work.
+     * This also writes unrelated pending changes. Use persist() with an explicit manager
+     * flush when the caller needs a bounded group of writes. Generated composite identifiers
+     * with a missing native component override this operation with an immediate DBAL insert.
      * @param T $model Model belonging to this repository.
      * @return void
      * @throws TypeError If a different entity is supplied.

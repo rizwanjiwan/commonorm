@@ -105,6 +105,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | Previous caller | New caller |
 | --- | --- |
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
+| Repeated saves inside an import | `User::getRepository($manager)->persist($user)`, with explicit bounded manager `flush()`/`clear()` boundaries |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
 | `UserQuery::create()->findPk($id)`, or a plain `filterById($id)->findOne()` | `User::getRepository($manager)->findPk($id)` for a single complete key with no additional predicates |
 | Repeated plain primary-key reads, including repeated misses | Retain `User::getRepository($manager)->findPks($ids)` within the request/job and read its completed membership with `get($id)` |
@@ -203,6 +204,31 @@ Port save/delete hooks, validation, timestamp assignment, side effects, exports,
 Use the [query guide](QUERIES.md) when porting searches. Chained filters combine with AND; protected named OR groups support `A AND (B OR C)` and replacement of a domain search. Use protected `bindValue()`/`appendCondition()` with Doctrine's expression builder for compound conditions such as `(status matches AND date is older) OR (another status matches AND another date is older)`. Named groups cannot nest, and Propel's `_or()`/`condition()`/`combine()` methods are not implemented. Keep search methods in concrete query classes and native SQL or separately owned DQL in named concrete repository methods. Direct builder WHERE changes can be lost when later generated filters rebuild the condition. Follow the guide's supported custom-expression and parameter-binding examples.
 
 Port pagination policy deliberately. `paginate($page, $size)` stays strict. Use `paginate($page, $size, PaginationMode::PROPEL)` with the package's `Query\PaginationMode` to retain page zero as an unlimited result, negative pages as the first window, and past-last-page clamping. `Page::getLinks()` supplies the five-link navigation window used by existing templates. Add `distinct()` or `withCollectionPagination()` when custom joins multiply roots; verify that each page contains the expected distinct models and exports remain unlimited. See [pagination](QUERIES.md#pagination-limits-and-clones).
+
+When porting repeated import saves, choose the flush boundary explicitly.
+`persist()` validates the repository model and delegates to Doctrine without
+flushing; `save()` still flushes immediately, including unrelated pending work.
+Read one bounded source page, preload its related models, process it, then flush
+and clear. Release retained source/lookup/entity references too. Reload owners
+after clearing, since earlier objects are detached. Repositories remain valid
+after clearing the same manager; replacing that manager requires new repository
+references. Use object relationship setters and explicitly persist new related
+models while their generated IDs are unavailable. IDs become available at flush
+for ordinary identity mappings; fewer flushes do not imply one multi-row INSERT.
+
+Native generated composite components are a deliberate exception. A missing
+component causes `persist()` to throw `LogicException` before SQL or scheduling.
+Use the existing immediate `save()` insertion, then reload the complete key
+before managed updates. Fully supplied composite identifiers can be deferred.
+Keep caller transactions and rollback at their existing boundary; recovery never
+replays writes. See [the full bounded import example and transaction
+rules](QUERIES.md#deferred-persistence-and-bounded-imports).
+
+Run `vendor/bin/commonorm build` and `vendor/bin/commonorm build --check` after
+updating commonorm. Builds refresh generated bases and preserve concrete files.
+Review handwritten `persist()` signatures against the inherited
+`persist(EntityInterface $model): void` contract before loading updated classes.
+This PHP API addition alone requires no database migration.
 
 For workers, use `Project::beginJob()` for a fresh identity map on the same connection. Install an explicit replacement through `Project::useManager()` so cached default lookups and static queries agree. Use `recoverAfterFailure()` only after handling the failed operation; it replaces a closed default without retrying writes. Old entity and repository references must be discarded. See [manager lifecycle](QUERIES.md#manager-lifecycle).
 

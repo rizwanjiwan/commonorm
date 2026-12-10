@@ -210,6 +210,34 @@ or clears managed work. Explicit `allowStaleManagedState: true` preserves existi
 objects, which can remain stale after deletion. Use `delete()` for ORM removal
 behavior. See [supported shapes and transaction rules](docs/QUERIES.md#bounded-bulk-deletion).
 
+### 1.7 Defer writes to an explicit batch boundary
+
+```php
+$repository = User::getRepository($manager);
+$user = (new User())->setName('Ada')->setEmail('ada@example.test');
+$repository->persist($user); // No INSERT or manager flush here.
+// Persist the remaining models from this bounded source page.
+$manager->flush();          // Writes every pending change on this manager.
+$id = $user->getId();        // Ordinary generated IDs are available after flush.
+$manager->clear();          // Detaches all managed objects; retains repositories.
+unset($user);
+```
+
+`save()` retains its immediate flush behavior. For imports, read one bounded
+source page, preload related entities once for that page, process it, then flush,
+clear, and release retained lists/lookups before the next page. Reload related
+entities after clearing. Persist both new related models using object setters,
+or deliberately configure cascade persist. Normal Doctrine callbacks still run.
+Fewer flushes do not combine all model writes into one INSERT.
+
+`persist()` retains the caller's connection/transaction and never commits or
+retries writes. Handle rollback at the existing boundary. After manager
+replacement, reacquire entities and repositories. Missing native generated
+composite-ID components explicitly reject deferred persistence; use their
+existing immediate `save()` path and reload before managed updates. Complete
+explicit composite IDs can be deferred. See [the bounded import example and
+failure rules](docs/QUERIES.md#deferred-persistence-and-bounded-imports).
+
 ## 2. Build and run migrations
 
 Migration files normally live in `migrations/`. Both SQL and PHP versions use the

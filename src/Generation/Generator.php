@@ -227,6 +227,7 @@ class Generator
      * Composite identifiers have no findPk() method because every key component is required.
      * Batch lookups accept only supported primitive single keys; other shapes reject findPks() explicitly.
      * Each owning relationship supplies a complete child batch or explicitly rejects its owner-key type.
+     * Deferred persistence rejects a missing native composite component before scheduling any work.
      * A fresh model is inserted through the owning manager's connection because ORM cannot generate
      * part of a composite identifier. Schema preparation supplies the native identity column.
      * @param Model $model Mapped model.
@@ -239,7 +240,7 @@ class Generator
         $name = $model->shortName();
         $queryClass = '\\'.$namespace.'\\query\\'.$name.'Query';
         $code = $this->header($namespace.'\\repositories\\base')
-            .'/** Typed persistence for '.$name.'.'."\n * @extends \\rizwanjiwan\\commonorm\\Repository<\\".$model->class.">\n */\n"
+            .'/** Typed persistence for '.$name.'.'."\n * save() writes immediately; persist() defers supported ORM writes until the owning manager flushes.\n * @extends \\rizwanjiwan\\commonorm\\Repository<\\".$model->class.">\n */\n"
             .'class '.$name.'RepositoryBase extends \\rizwanjiwan\\commonorm\\Repository'."\n{\n"
             .'    /** Start a new concrete query using this repository\'s manager.'."\n     * @return ".$queryClass." Independent query.\n     */\n"
             .'    public function query(): '.$queryClass."\n    {\n        return new ".$queryClass."(\$this->entityManager);\n    }\n";
@@ -320,6 +321,22 @@ class Generator
             }
         }
         if ($ids > 1 && $generated !== null) {
+            $code .= '    /** Defer ORM persistence only when the native composite component is already supplied.'."\n"
+                .'     * A missing generated component requires save(), which inserts immediately on this manager\'s'."\n"
+                .'     * connection. Complete identifiers use Doctrine\'s ordinary persistence rules without a flush.'."\n"
+                .'     * Reload a model inserted through native save() before managed updates; do not persist the'."\n"
+                .'     * original object as new. The caller owns flush/clear boundaries and its transaction.'."\n"
+                .'     * @param \\'.$model->class.' $model New or managed matching model with a supplied native ID.'."\n"
+                .'     * @return void'."\n"
+                .'     * @throws \\TypeError If the model belongs to another repository.'."\n"
+                .'     * @throws \\LogicException If the native composite component is missing; use save() instead.'."\n"
+                .'     * @throws \\Exception If Doctrine rejects persistence, an incomplete identifier, or a closed manager.'."\n"
+                .'     */'."\n"
+                .'    public function persist(\\rizwanjiwan\\commonorm\\EntityInterface $model): void'."\n    {\n"
+                .'        $this->assertModel($model);'."\n"
+                .'        if ($model->get'.ucfirst($generated->name).'() === null) {'."\n"
+                ."            throw new \\LogicException('persist() cannot defer a generated composite identifier; supply its generated component or use save() for immediate native insertion.');\n        }\n"
+                .'        parent::persist($model);'."\n    }\n";
             $columns = [];
             $getters = [];
             $types = [];

@@ -266,3 +266,62 @@ Only explicitly opted-in unique `commonorm_test_...` MySQL databases were create
 and dropped. No consuming application source, configuration, or database was
 changed. These are package checks, without application integration or deployment
 claims. Changes remain uncommitted.
+
+## Deferred persistence and bounded imports, issue #6 (2026-12-09)
+
+Work started from clean revision `21c3e41` in the existing checkout. The approved
+implementation is on `codex/deferred-persistence`. Both existing baselines ran
+before changes.
+
+| Check | Result |
+| --- | --- |
+| Baseline, host PHP **8.6.0**, non-MySQL suite | **392 tests, 8,883 assertions; passed** |
+| Baseline, Docker PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **604 tests, 20,966 assertions; no failures, 1 skip** |
+| Focused SQLite persistence contracts, PHP **8.6.0** | **18 tests, 195 assertions; passed** |
+| Focused SQLite/MySQL persistence contracts, PHP **8.5.13** | **36 tests, 390 assertions; passed** |
+| Final full non-MySQL suite, PHP **8.6.0**, SQLite **3.54.1** | **410 tests, 9,078 assertions; passed** |
+| Final full Docker suite, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **640 tests, 21,356 assertions; no failures, 1 skip** |
+| All **53 PHP snippets** in the changed guides, parsed as programs or class members | **Passed on PHP 8.6.0 and 8.5.13** |
+| Changed PHP syntax, relative documentation link paths, and `git diff --check` | **Passed** |
+
+Installed versions were Doctrine ORM **3.8.0**, DBAL **4.6.0**, and PHPUnit
+**12.5.48**. Final full-suite observed memory was **213 MB** on the host and
+**369 MB** in Docker, within the existing **384M** package-test limit. PHP 8.5
+compatibility was tested on **8.5.13**; no other 8.5 patch version is claimed.
+
+Independent standard XML fixtures exercise assigned owner IDs, ordinary generated
+parent/child IDs, assigned composite IDs, and native generated composite IDs.
+SQL observations and real persistence events distinguish `prePersist` callbacks
+from explicit flush attempts and completed ORM insertions. Ordinary `persist()`
+produces no INSERT or flush event before explicit flush. `save()` retains its
+immediate manager-wide flush, including unrelated pending work. Managed updates
+remain deferred too. Wrong models fail before scheduling or SQL.
+
+Missing native generated composite components explicitly reject `persist()` with
+`LogicException` before scheduling or SQL. Complete supplied IDs use ordinary ORM
+insertion, reload, and deferred managed updates. Missing remaining assigned key
+parts retain Doctrine's existing validation. Native `save()` still inserts
+immediately without attaching the original model, flushing unrelated work, or
+committing the caller's transaction.
+
+The import fixture reads seven source rows using three-row ordered key windows,
+preloads only each window's owners, and creates seven destination records. It
+performs **3 flushes**, **7 INSERTs**, and **7 SELECTs**: four source reads including
+the empty final page, plus three owner preloads. Managed counts after successful
+flushes are **9, 9, 3**, including source rows, owners, and destination records.
+Each clear leaves **0** managed models, and each successful flush leaves no
+scheduled insertions. Retained source/lookup references are released per chunk.
+These are fixture counts, not production timings or a claim of multi-row INSERTs.
+
+Caller transaction checks roll back multiple explicit flushes on the same
+connection. Failed-flush checks cover standalone and nested caller transactions,
+manager closure, explicit recovery on the retained connection, stale repository
+ownership, and no automatic write replay. Existing lifecycle, native SQLite/MySQL
+composite insertion, PHP migration dry-run, and rollback contracts pass in the
+full suites. Regeneration refreshes repository bases and PHPDoc, preserves
+concrete entity/query/repository files, and leaves a clean follow-up build check.
+
+Only explicitly opted-in unique `commonorm_test_...` MySQL databases were created
+and dropped. No consuming application source, configuration, or database was
+changed. These package checks do not establish application integration or
+production performance. Changes remain uncommitted.

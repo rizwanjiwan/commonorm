@@ -157,6 +157,14 @@ $repository->remove($loaded);
 
 Reads, updates, and removal still use the complete ORM identifier. The initial DBAL insert does not attach the original model to ORM or dispatch ORM insert lifecycle hooks. Reload it through the repository before managed updates/removal. A new model with an explicitly supplied ID follows ordinary ORM persistence. The generated insert does not flush unrelated pending ORM changes, open another connection, commit the caller's transaction, or retry failures. Its writes roll back with that transaction. Rollback cannot erase the ID already assigned to a PHP object; discard that object afterward. Composite counts fetch only identifier columns because Doctrine's standard count walker does not support them.
 
+Deferred `persist()` explicitly rejects a missing generated component with
+`LogicException`, before registration, INSERT, or flush. Use `save()` for native
+generation. A new object with all identifier components explicitly supplied, or
+a reloaded managed object, can use `persist()` followed by the caller's explicit
+`flush()`. Do not pass the original native-inserted object back to `persist()` as
+if it were a new model. See [deferred persistence and bounded
+imports](QUERIES.md#deferred-persistence-and-bounded-imports).
+
 #### SQLite physical layout
 
 Schema creation, update/validation, and migration generation share this adaptation:

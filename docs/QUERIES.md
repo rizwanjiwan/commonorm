@@ -37,6 +37,151 @@ Each `create()` or repository `query()` call starts an independent query. `getDe
 
 The following snippets assume the imports and manager above unless a full class is shown.
 
+## Deferred persistence and bounded imports
+
+Repositories provide two model-validated write boundaries:
+
+| Method | Behavior |
+| --- | --- |
+| `persist($model): void` | Register a new or managed model through Doctrine without flushing. The caller chooses when to flush. |
+| `save($model): void` | Persist the model and immediately flush the manager's entire pending unit of work, including unrelated changes. |
+
+Both methods reject a different model with `TypeError`. Ordinary `persist()` uses
+Doctrine's existing rules and exceptions. It does not insert a row, call `flush()`
+or `clear()`, commit a transaction, replace the manager, or retry a failed write.
+Normal `prePersist` callbacks and configured persistence cascades still run;
+application listeners remain responsible for their own queries and side effects.
+Required database values can fail later at flush. Assigned identifiers must meet
+Doctrine's requirements when the model is registered.
+
+```php
+$repository = User::getRepository($manager);
+$user = (new User())->setName('Ada')->setEmail('ada@example.test');
+$repository->persist($user);
+$idBeforeFlush = $user->getId(); // null for an ordinary IDENTITY mapping.
+$manager->flush();
+$idAfterFlush = $user->getId();  // Database-generated identifier is now available.
+```
+
+Reads do not flush this pending work. Database queries still select stored rows;
+managed objects can contain unflushed values. A flush writes all pending changes
+on that manager, not just models from the repository used most recently. Keep an
+import's work on an appropriate manager, using explicit manager arguments. An
+independent manager can be created with
+`$project->createManager($manager->getConnection())` when it must share the caller's
+connection without flushing another manager's pending work.
+
+### New related models
+
+Use the object relationship setter while a new parent's generated ID is still
+null. Explicitly persist both models, or deliberately configure cascade persist
+in XML. A foreign key alone does not enable that cascade. For a mapped `Post`
+with a `title` field and an owning `user` association:
+
+```php
+use App\Database\entities\Post;
+
+$user = (new User())->setName('Ada')->setEmail('ada@example.test');
+$post = (new Post())->setTitle('First post')->setUser($user);
+User::getRepository($manager)->persist($user);
+Post::getRepository($manager)->persist($post);
+$manager->flush(); // Doctrine orders these ordinary inserts and assigns their IDs.
+```
+
+Do not pass a null generated ID into a scalar relationship setter or an ID-based
+query filter. Resolve that dependency with an object reference where supported,
+or an explicit earlier flush. Existing identifier and relationship restrictions
+still apply; see [owning relationships](SCHEMA.md#owning-relationships).
+
+### Read, preload, process, flush, clear
+
+Read only one bounded source page, preload related models for that page, process
+it, flush once, then clear the manager and release retained entities/lookups.
+The following example assumes independently mapped `ReportRow` models with
+immutable integer `id`, scalar integer `ownerId`, and string `label` fields;
+`Owner` has one integer ID; `Record` has an ordinary generated ID, a `label`, and
+an owning `owner` association. Application validation supplies any other required
+values. The source and destination are on this manager's existing connection.
+
+```php
+use App\Database\Comparison;
+use App\Database\entities\Owner;
+use App\Database\entities\Record;
+use App\Database\entities\ReportRow;
+
+$batchSize = 100;
+$cursor = null;
+$sourceRepository = ReportRow::getRepository($manager);
+$ownerRepository = Owner::getRepository($manager);
+$recordRepository = Record::getRepository($manager);
+do {
+    $query = $sourceRepository->query()->orderById()->limit($batchSize);
+    if ($cursor !== null) { $query->filterById($cursor, Comparison::GREATER_THAN); }
+    $rows = $query->find();
+    $hasRows = $rows !== [];
+    if ($hasRows) {
+        $ownerIds = [];
+        foreach ($rows as $row) { $ownerIds[] = $row->getOwnerId(); }
+        $owners = $ownerRepository->findPks($ownerIds);
+        foreach ($rows as $row) {
+            $owner = $owners->get($row->getOwnerId());
+            if ($owner === null) {
+                throw new \RuntimeException('Missing import owner '.$row->getOwnerId().'.');
+            }
+            $record = (new Record())->setOwner($owner)->setLabel($row->getLabel());
+            $recordRepository->persist($record);
+            $cursor = $row->getId();
+        }
+        $manager->flush();
+        $manager->clear();
+        unset($owners, $row, $owner, $record);
+    }
+    unset($rows, $query, $ownerIds);
+} while ($hasRows);
+```
+
+The cursor advances through stable source IDs instead of using an ever-growing
+offset. Choose source predicates, domain validation, duplicate-import handling,
+and any durable checkpoint at the application's existing boundaries. Publish a
+checkpoint only after its writes have committed. For an external report source,
+fetch one bounded page from that source; splitting a fully loaded report with
+`array_chunk()` does not bound the memory used to read it.
+
+`clear()` detaches every managed model and discards any unflushed work. Always
+flush first when that work should be retained. Reuse repositories after clearing
+the same manager, but reload related models for the next chunk. Do not pass an
+old detached owner into the next chunk's models. Retained lookup results, source
+lists, and loop variables can still hold detached objects in PHP, so release
+those references too. Large related collections and application listeners also
+need their own bounds. Fewer flushes reduce repeated change checking; they do
+not promise a single multi-row INSERT. Each ordinary inserted model still uses
+its own INSERT in the supported SQLite/MySQL fixtures.
+
+The caller chooses transaction scope. Without an outer transaction, successful
+earlier flushes can remain committed when a later chunk fails. With an outer
+transaction, flushes remain on that connection and the caller can roll back the
+whole operation. Neither repository persistence nor `clear()` commits that outer
+transaction. Keep rollback and exception handling at the existing owner; do not
+automatically retry failed writes. After a failed flush closes the manager,
+resolve its transaction and use `recoverAfterFailure()` explicitly. Reacquire
+repositories and entities from the replacement; old references still belong to
+the previous manager. See [manager lifecycle](#manager-lifecycle).
+
+### Generated composite identifiers
+
+For a composite identifier with one native generated component, `persist()`
+throws `LogicException` if that component is null. It fails before insertion,
+registration, or flushing other pending work. Use `save()` for that immediate
+native DBAL insert. This existing save path does not attach the original model
+to ORM, dispatch ORM insert hooks, or flush other pending models. Reload it by
+its complete identifier before managed updates or relationships that need a
+managed object. Discard objects carrying assigned IDs after a rollback.
+
+A new model with all composite ID components explicitly supplied can use
+`persist()` and an ordinary later flush. A reloaded managed model can also use
+it. Do not persist the original object after native `save()` as if it were new.
+See [the complete composite-ID contract](SCHEMA.md#generated-composite-identifiers).
+
 ## Look up a primary key
 
 Use the generated repository `findPk()` when the complete lookup is one primary-key value:
