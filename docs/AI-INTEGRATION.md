@@ -49,6 +49,19 @@ Generated model properties are explicitly declared and typed. The concrete entit
 16. Test custom joins with several child rows per root. Use `distinct()` for root-only selections or `withCollectionPagination()` for Doctrine's identifier-window strategy on single-column root identifiers. Otherwise a limited query can return a short model page. The latter also applies to limited `find()`/`findOne()`/`delete()`. Keep unlimited exports independent. See [multiplying joins](QUERIES.md#joins-that-multiply-root-rows).
 17. Keep operand validation in the shared comparison boundary. `IN`/`NOT_IN` validate the entire list before binding: a BIGINT filter accepts individual `int|string` values but rejects `[1, '2']` as heterogeneous. A rejected filter preserves predicates, bindings, numbering, and active-group ownership; existing queries can execute, count, clone, and accept valid subsequent filters. This does not undo an earlier explicit group opening/replacement or close an active group automatically. Finish or clear groups through their existing lifecycle. Do not add consumer overrides or hand-edit generated bases to repair rejected-filter state. See [comparison validation](QUERIES.md#comparisons-and-values).
 
+18. Use generated repository `findPks($ids)` for plain repeated complete-key reads
+    when missing membership matters. It returns `PrimaryKeyLookup<TKey, Model>`;
+    `get()` reads a requested hit/miss without SQL and throws
+    `InvalidArgumentException` for an unrequested key. Lists deduplicate in
+    first-request order. BIGINT permits mixed integer/decimal-string inputs;
+    string keys preserve bytes and require stored spelling. Queries use at most
+    900 keys per chunk, plus a possible bounded collation check for text.
+    Membership comes from stored rows; unflushed inserts remain missing. Managed
+    hits retain unflushed state. A later insert needs a new lookup; discard old
+    results at job boundaries. Composite/unsupported batches explicitly reject
+    `findPks()`. Rebuild bases and review handwritten method conflicts. See
+    [batch lookups](QUERIES.md#batch-primary-key-lookups).
+
 ## Enums, dates, and defaults
 
 Enum labels are public scalar constants on generated entity bases. Each column also has an ordered `..._VALUES` list and `..._TYPE` identifier. Preserve the exact original order and stored ordinals. Never substitute physical column-name constants for public enum values.

@@ -107,6 +107,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
 | `UserQuery::create()->findPk($id)`, or a plain `filterById($id)->findOne()` | `User::getRepository($manager)->findPk($id)` for a single complete key with no additional predicates |
+| Repeated plain primary-key reads, including repeated misses | Retain `User::getRepository($manager)->findPks($ids)` within the request/job and read its completed membership with `get($id)` |
 | `UserQuery::create()->filterByEmail($email)->delete()` | Same typed query shape; selects models and removes through Doctrine, then flushes once |
 | Bounded cleanup that needs no ORM hooks/cascades | `UserQuery::create($cleanupManager)->filterByEmail($email)->orderById()->limit(500)->deleteBulk()` |
 | `UserQuery::create()->filterByEmail($email)->exists()` | Same typed query shape; one scalar SELECT with no entity loading or `postLoad` event |
@@ -121,6 +122,28 @@ Generated repository `findPk()` delegates to Doctrine's inherited `find()` and r
 Use this only for a plain complete-key lookup. Keep authorization, tenant, deletion/state, and date predicates in existing filtered queries; `findPk()` does not apply them. It also does not flush or refresh: managed objects retain unflushed changes, and persisted assigned-key objects can be returned before their rows are inserted. Filtered queries still execute against database state. Manager clearing and replacement retain their existing ownership rules. See [primary-key lookups](QUERIES.md#look-up-a-primary-key).
 
 Composite-key models receive no generated `findPk()`, including generated-component and mixed association keys. Retain inherited `find()` with every identifier component or a query filtering every component. After updating commonorm, run `vendor/bin/commonorm build` and `vendor/bin/commonorm build --check`. Rebuilds refresh repository bases and preserve concrete entity/query/repository files. Review any handwritten `findPk()` method against the new generated signature before loading rebuilt classes. No database migration is needed solely to add this PHP method.
+
+Generated `findPks()` returns a typed `PrimaryKeyLookup<TKey, Model>` with
+`getRequestedIds()`, `getResults()`, and `getMissingIds()`. `get($id)` returns a
+found entity, null for a requested missing row, or throws `InvalidArgumentException`
+for an unrequested key. Unlike a Propel collection, this result records known
+absence and preserves first-request order after deduplication. Result reads
+execute no SQL. Batch selection uses at most 900 identifier parameters per chunk;
+partially matched string/GUID chunks can add one bounded collation check. Keep
+text keys in their stored spelling and preserve BIGINT digits as `int|string`.
+See [batch lookups](QUERIES.md#batch-primary-key-lookups) for normalization rules
+and supported key types.
+
+Port plain repeated reads deliberately: batch membership comes from stored rows,
+so unflushed assigned-key inserts remain absent even when `findPk()` can reuse
+them. Managed hits retain their unflushed values. A later insert needs a new batch
+to change known absence, and batches spanning chunks do not promise a single
+database snapshot. Results belong to the request/job; discard them with the old
+manager. This introduces no repository or global absence cache. Composite and
+unsupported key batches explicitly throw `LogicException`; keep complete
+identifier lookups for those models. Rebuild bases and check handwritten
+`findPks()` signatures before loading the updated classes. The PHP API addition
+alone requires no database migration.
 
 Use `exists()` for a boolean presence check. It retains criteria and typed bindings, overrides any existing limit (including zero), and leaves the source query unchanged. A concrete query's offset still applies: ordinary joins skip SQL rows, while `distinct()` and collection pagination skip distinct roots. The check omits ordering only on its clone and bypasses the collection paginator. Earlier commonorm versions delegated to `findOne()` and could run `postLoad`; callers that need a loaded model or its load hooks must use `findOne()` or `requireOne()`. See [existence checks](QUERIES.md#ordering-and-results).
 

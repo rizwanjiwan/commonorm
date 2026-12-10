@@ -116,6 +116,33 @@ or filter every key component. After upgrading the package, run `build` and
 `build --check` to refresh bases while preserving concrete files. See
 [primary-key lookups](docs/QUERIES.md#look-up-a-primary-key) for the full behavior.
 
+For repeated key resolution, retain one completed batch result within the request
+or job. Assuming IDs 10 and 30 exist and 20 is absent:
+
+```php
+$lookup = $repository->findPks([30, 20, 10, 30]);
+$requestedIds = $lookup->getRequestedIds(); // [30, 20, 10]
+$users = $lookup->getResults();             // [User for 30, User for 10]
+$missingIds = $lookup->getMissingIds();     // [20]
+$user = $lookup->get(30);                   // User
+$missing = $lookup->get(20);                // null
+// $lookup->get(40) throws InvalidArgumentException because 40 was not requested.
+```
+
+Result reads execute no SQL. IDs deduplicate in first-request order. BIGINT accepts
+mixed `int|string` inputs and normalizes decimal identity without truncation;
+string keys retain their exact bytes and must use their stored spelling. Empty
+supported requests execute no SQL. Selection uses chunks of at most 900 keys,
+with at most one additional bounded collation check per partially matched text
+chunk. Composite/unsupported key batches throw `LogicException`.
+
+Found entities reuse the manager's objects and unflushed values. Batch membership
+comes from stored rows; unflushed inserts remain absent. A later insert needs a
+new lookup. Discard old results at request/job boundaries. Review handwritten
+`findPks()` methods before rebuilding bases. See
+[batch lookups](docs/QUERIES.md#batch-primary-key-lookups) for exact types,
+collation behavior, SQL counts, and lifetime rules.
+
 ### 1.5 Check whether a matching row exists
 
 ```php

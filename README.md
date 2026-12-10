@@ -124,6 +124,15 @@ Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composit
 
 Repository instances come from Doctrine's existing repository cache. `EntityInterface` requires static `getRepository()`; generated entities supply a concrete repository return type. Entities do not carry a manager and have no instance `save()` or `delete()`. Query `delete()` removes matching entities through Doctrine and flushes once, returning the selected model count. Repository and query flushes also flush other pending changes in that manager's unit of work, following normal Doctrine behavior.
 
+Generated repository `findPks($ids)` returns a typed batch lookup with explicit
+requested, found, and missing membership. Repeated result reads execute no SQL;
+an unrequested key raises `InvalidArgumentException` instead of looking like a
+known miss. Requests deduplicate in first-request order and select at most 900
+keys per chunk, with a possible additional bounded collation check for text.
+Managed objects are reused; later inserts require a new lookup. See
+[batch primary-key lookups](docs/QUERIES.md#batch-primary-key-lookups) for key
+normalization, supported shapes, collations, and request/job lifetime.
+
 For bounded cleanup that can bypass ORM removal behavior, `deleteBulk()` selects complete scalar identifiers and deletes them together. It requires an explicit limit and an empty manager by default, preserves caller transactions, and never flushes or clears managed work. ORM events, removal cascades, and implicit version checks are bypassed; database constraints remain active. See [bulk deletion](docs/QUERIES.md#bounded-bulk-deletion) for supported keys/joins, parameter chunking, and the explicit stale-state option.
 
 ## One CLI

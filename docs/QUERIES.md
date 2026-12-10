@@ -84,6 +84,100 @@ Do not replace that query with `findPk($userId)` when the deletion restriction i
 
 Composite-key models do not receive `findPk()`, including models with one generated component or an association as part of a composite key. Use inherited `find()` with the complete Doctrine identifier, or a query filtering every key component. Updating the package requires `vendor/bin/commonorm build` followed by `vendor/bin/commonorm build --check` to refresh and verify existing bases. Rebuilding preserves concrete entity, query, and repository files; review any application method already named `findPk()` for compatibility with the generated signature.
 
+## Batch primary-key lookups
+
+Use generated repository `findPks()` when several complete primary keys are known.
+It returns a `PrimaryKeyLookup<TKey, Model>` with the request, found entities, and
+explicit missing identifiers. A plain entity list cannot tell whether an absent
+key was requested at all.
+
+For an integer-key `User`, assuming rows 10 and 30 exist and row 20 does not:
+
+```php
+$repository = User::getRepository($manager);
+$lookup = $repository->findPks([30, 20, 10, 30]);
+
+$requestedIds = $lookup->getRequestedIds(); // [30, 20, 10]
+$users = $lookup->getResults();             // [User for 30, User for 10]
+$missingIds = $lookup->getMissingIds();     // [20]
+$user = $lookup->get(30);                   // User
+$absent = $lookup->get(20);                 // null: requested and missing
+
+try {
+    $lookup->get(40);
+} catch (\InvalidArgumentException $exception) {
+    // 40 was not requested. It has no known membership in this lookup.
+}
+```
+
+The generated PHPDoc supplies the concrete entity and key types, for example
+`PrimaryKeyLookup<int, User>`. The shared result follows the same generic typing
+pattern as `Page<User>`. `get()` has the native return type `?EntityInterface`;
+the generic PHPDoc narrows it to `User|null` for IDEs and static analysis.
+
+1. **Order and duplicates:** input must be a PHP list. Deduplication precedes SQL.
+   Requested IDs, found entities, and missing IDs follow first-request order.
+   Output IDs retain the first supplied PHP type and spelling. Results omit
+   missing keys rather than inserting null placeholders.
+2. **Types:** integer, SMALLINT, and commonorm TINYINT keys require PHP `int`
+   elements. String, text, ASCII-string, and GUID keys require PHP `string`
+   elements. BIGINT accepts `int|string` elements in the same batch. It normalizes
+   decimal signs and leading zeros with string operations: `17`, `'17'`, and
+   `'+00017'` identify the same BIGINT. `'00017'` and `'17'` remain distinct keys
+   for a string column. BIGINT rejects fractions, exponent notation, and
+   whitespace. All types reject nulls, booleans, nested arrays, and incompatible
+   element types before any SQL.
+   These rules apply to `get()` as well.
+3. **Large numbers:** BIGINT bindings use decimal strings, including unsigned
+   MySQL values beyond `PHP_INT_MAX`. Internal lookup-map keys encode normalized
+   scalars; PHP's automatic conversion of numeric array keys cannot merge text
+   identities or truncate large values.
+4. **Supported shapes:** a single association-derived key accepts the root
+   scalar type, including supported derived chains. Scalar identifier projections
+   correlate results without per-row parent reads. Composite keys, ordinal-enum
+   keys, and other types such as decimal, boolean, floating-point, and date keys
+   explicitly throw `LogicException` from `findPks()`, including for empty input.
+   Use inherited `find()` with the complete identifier for those models. No
+   partial-key batch matching is provided.
+5. **Query bounds:** a supported empty batch executes no SQL. Each nonempty chunk
+   contains at most **900 unique identifier parameters** after array expansion.
+   Each chunk uses one entity SELECT. A partially matched text/GUID chunk can
+   require one additional scalar SELECT over its unresolved keys, also bounded
+   to 900 parameters. All-missing and all-found chunks need no extra check.
+   Doctrine eager loading and application lifecycle listeners can issue their
+   own queries; these counts describe the batch selection itself.
+6. **String collations:** supply the stored spelling of a text/GUID identifier.
+   MySQL collations can match case, accent, or trailing-space variants that are
+   different PHP strings. A matched variant raises `InvalidArgumentException`,
+   even when the canonical spelling is also requested or lies in another chunk.
+   It never becomes a false known miss. A variant that the database does not
+   match is an ordinary missing key. SQLite and MySQL can therefore differ for
+   noncanonical input while retaining exact result identity.
+
+Every result accessor reads completed in-memory membership and executes no SQL.
+Membership and returned list structure cannot be changed through the result;
+entity objects themselves remain managed and mutable. A batch may requery an
+already managed hit and returns that same object with its unflushed field values.
+It neither flushes pending work nor refreshes managed entities. Its membership
+comes from database rows, so an assigned-key insert that has only been persisted
+remains missing until flushed. This differs from `findPk()`'s identity-map lookup.
+Mapped Doctrine ORM filters still apply; predicates added to an independent
+`query()` do not apply to `findPks()`. Keep authorization, tenant, state, and date
+restrictions in their existing filtered queries.
+
+Known absence is fixed for that result. A later insert requires a new
+`findPks()` call; calling `get()` on the old result still returns null. Chunks
+are separate database reads, so a batch does not promise one atomic database
+snapshot. There is no global, repository, or manager-level negative cache.
+Keep the result within its request/job and discard it when replacing the manager.
+An explicitly retained old result still holds its original membership and object
+references, which may now be detached.
+
+After updating commonorm, run `vendor/bin/commonorm build` and
+`vendor/bin/commonorm build --check`. Review any handwritten method already named
+`findPks()` against the generated signature. Rebuilding preserves concrete files;
+adding these PHP methods alone needs no database migration.
+
 ## Comparisons and values
 
 Equality is the default. Pass the generated comparison enum to change it:

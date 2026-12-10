@@ -216,3 +216,53 @@ The tests verify cold and warm managers, native lazy objects, already hydrated b
 Existing two-level derived parents resolve and accept persisted children; fetch-joined child reload passes across the full identifier matrix on both databases. The final fixture also proves staged ORM creation of those parent rows. A separate cold lazy-reload probe still fails inside Doctrine 3.8.0 `UnitOfWork` with `Object of class ...Owner could not be converted to string`; this remains an upstream limit, not a passing lazy-reload claim. See [reference behavior and consumer steps](REFERENCES.md) for the supported fetch-joined path and upstream issue/fix links.
 
 No consuming application source, schema, configuration, or database was changed. The birthday column remains a string. Package changes are uncommitted on `codex/association-id-references`; this record does not claim publication, application integration, or deployment.
+
+## Batch primary-key lookup results, issue #7 (2026-12-09)
+
+Work started from clean revision `dfb569c02a2162846c74d2e00b2714e2cf1143ea`.
+Both existing baselines passed before source changes. The first eight new
+mixed-result cases reproduced the missing generated `findPks()` method.
+Implementation remains in the same checkout on `codex/batch-primary-key-lookups`.
+
+| Check | Result |
+| --- | --- |
+| Baseline, host PHP **8.6.0**, non-MySQL suite | **317 tests, 3,376 assertions; passed** |
+| Baseline, Docker PHP **8.5.13**, SQLite and MySQL | **450 tests, 9,907 assertions; passed** |
+| Final focused SQLite batch suite, PHP **8.6.0** | **36 tests, 678 assertions; passed** |
+| Final focused MySQL batch suite, PHP **8.5.13** | **38 tests, 707 assertions; passed** |
+| Final full non-MySQL suite, PHP **8.6.0**, SQLite **3.54.1** | **353 tests, 4,054 assertions; passed** |
+| Final full Docker suite, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **524 tests, 11,292 assertions; passed** |
+| All **45 PHP documentation snippets** in changed guides, parsed as programs or class members | **Passed on PHP 8.6.0 and 8.5.13** |
+
+Installed versions were Doctrine ORM **3.8.0**, DBAL **4.6.0**, and PHPUnit
+**12.5.48**. The full suites used **199 MB** on the host and **341 MB** in Docker,
+within the existing **384M** package-test memory limit.
+
+Independent standard XML fixtures cover assigned integer/SMALLINT/TINYINT keys,
+strings with significant leading zeros, GUIDs, signed BIGINTs, and two levels of
+association-derived identity. Native MySQL checks additionally distinguish
+adjacent unsigned BIGINTs above `PHP_INT_MAX` and collation aliases across query
+chunks. Query observations verify 899/900/901/1801-key boundaries, deduplication
+before chunking, bounded expanded parameters, request/result ordering, empty
+requests without connection access, and result reads without further SQL.
+
+Behavior checks distinguish requested hits, requested misses, and unrequested
+keys; reject complete invalid inputs before SQL; preserve managed instances and
+unflushed values; exclude pending inserts; and retain immutable membership
+through later inserts, manager clearing/replacement, and new jobs. A deterministic
+post-load fixture insert verifies that a row appearing between selection and the
+collation check does not alter the original membership or raise a false spelling
+error. Regeneration checks refresh only bases, preserve concrete files, and
+require an unchanged follow-up `build --check`.
+
+Composite and unsupported key batches reject explicitly. Text keys use stored
+spelling; a partially matched text chunk can need one additional bounded scalar
+SELECT to detect collation aliases. Batch selection can requery managed hits,
+and separate chunks do not establish an atomic database snapshot. Result objects
+carry no connection/manager reference or shared absence cache; deliberately
+retained old results keep their original membership and entity references.
+
+Only explicitly opted-in unique `commonorm_test_...` MySQL databases were created
+and dropped. No consuming application source, configuration, or database was
+changed. These are package checks, without application integration or deployment
+claims. Changes remain uncommitted.

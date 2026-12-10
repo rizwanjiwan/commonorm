@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace rizwanjiwan\commonorm;
 
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Types\Type;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use Doctrine\ORM\Mapping\ClassMetadata;
+use InvalidArgumentException;
 use rizwanjiwan\commonorm\Query\Query;
 use TypeError;
 
@@ -16,6 +20,9 @@ use TypeError;
  */
 abstract class Repository extends EntityRepository
 {
+    /** Keep every expanded IN list below SQLite's legacy 999-variable limit. */
+    private const int BATCH_PARAMETER_LIMIT = 900;
+
     protected readonly EntityManagerInterface $entityManager;
 
     /** Receive the manager and mapping through Doctrine's existing repository factory.
@@ -33,6 +40,83 @@ abstract class Repository extends EntityRepository
      * @return Query<T> Independent query using this repository's manager.
      */
     abstract public function query(): Query;
+
+    /** Fetch a completed batch through Doctrine, with no repository or manager-level absence cache.
+     * Validate and deduplicate the full input before the first query. Selecting the scalar key
+     * alongside each managed entity avoids invoking getters through lazy derived-ID associations.
+     * This reads database membership and reuses managed objects without flushing or refreshing;
+     * assigned-key pending inserts remain absent until flushed. Each chunk is a separate read.
+     * @template TKey of int|string
+     * @param list<TKey> $ids Complete scalar keys in requested order.
+     * @param string $expression Generated root field or owning-association IDENTITY expression.
+     * @param string $type Supported mapped DBAL identifier type.
+     * @return PrimaryKeyLookup<TKey, T> Immutable membership and original managed entity references.
+     * @throws InvalidArgumentException If input is invalid or a collation alias cannot be correlated exactly.
+     * @throws \LogicException If the identifier type is unsupported.
+     * @throws \Exception If mapping, conversion, query execution, or hydration fails.
+     */
+    protected function findPrimaryKeys(array $ids, string $expression, string $type): PrimaryKeyLookup
+    {
+        if (!array_is_list($ids)) {
+            throw new InvalidArgumentException('Batch primary keys must be supplied as a list.');
+        }
+        $normalizedIds = [];
+        foreach ($ids as $id) {
+            $normalized = PrimaryKeyLookup::normalizeId($id, $type);
+            $normalizedIds[serialize($normalized)] = $normalized;
+        }
+        // Do not resolve a platform or open a lazy connection for an empty request.
+        if ($normalizedIds === []) { return new PrimaryKeyLookup($type, $ids, []); }
+        $foundByKey = [];
+        $identifierType = Type::getType($type);
+        $platform = $this->entityManager->getConnection()->getDatabasePlatform();
+        foreach (array_chunk($normalizedIds, self::BATCH_PARAMETER_LIMIT, true) as $chunk) {
+            $values = array_values($chunk);
+            $bindingType = is_int($values[0]) ? ArrayParameterType::INTEGER
+                : ($type === Types::ASCII_STRING ? ArrayParameterType::ASCII : ArrayParameterType::STRING);
+            $query = $this->createQueryBuilder('e')->addSelect($expression.' AS primaryKey')
+                ->where($expression.' IN (:commonorm_ids)')->setParameter('commonorm_ids', $values, $bindingType);
+            // Mixed ORM hydration rows are a Doctrine payload. Consume them here and retain
+            // only the scalar-keyed entity map across the completed-result boundary.
+            $rows = $query->getQuery()->getResult();
+            $matchedKeys = [];
+            foreach ($rows as $row) {
+                // IDENTITY() projections are untyped DQL scalars; restore the mapped PHP type
+                // explicitly before correlating, including multi-level derived BIGINT keys.
+                $id = $identifierType->convertToPHPValue($row['primaryKey'], $platform);
+                $key = serialize(PrimaryKeyLookup::normalizeId($id, $type));
+                if (!array_key_exists($key, $chunk)) {
+                    throw new InvalidArgumentException('Batch keys matched a different stored identifier; string keys must use the stored spelling.');
+                }
+                $matchedKeys[$key] = true;
+                $foundByKey[$key] = $row[0];
+            }
+            if ($rows !== [] && $bindingType !== ArrayParameterType::INTEGER && $type !== Types::BIGINT) {
+                $unresolved = [];
+                foreach ($chunk as $key => $id) {
+                    if (!isset($matchedKeys[$key])) { $unresolved[$key] = $id; }
+                }
+                if ($unresolved !== []) {
+                    // A case/accent-insensitive collation can match both a canonical request
+                    // and an alias to the same row. Check unresolved text in one bounded query
+                    // so that alias never becomes an incorrect "known missing" entry.
+                    $check = clone $query;
+                    $check->select($expression.' AS primaryKey')
+                        ->setParameter('commonorm_ids', array_values($unresolved), $bindingType);
+                    foreach ($check->getQuery()->getScalarResult() as $row) {
+                        $id = $identifierType->convertToPHPValue($row['primaryKey'], $platform);
+                        $key = serialize(PrimaryKeyLookup::normalizeId($id, $type));
+                        // Only an originally found row proves an alias in this chunk. A row
+                        // inserted after selection must not change its completed membership.
+                        if (isset($matchedKeys[$key])) {
+                            throw new InvalidArgumentException('String batch keys must use the stored spelling of each identifier.');
+                        }
+                    }
+                }
+            }
+        }
+        return new PrimaryKeyLookup($type, $ids, $foundByKey);
+    }
 
     /** Persist one model and flush its manager's unit of work.
      * @param T $model Model belonging to this repository.

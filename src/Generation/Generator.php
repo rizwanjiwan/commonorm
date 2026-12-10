@@ -11,6 +11,7 @@ use rizwanjiwan\commonorm\Mapping\Association;
 use rizwanjiwan\commonorm\Mapping\Field;
 use rizwanjiwan\commonorm\Mapping\MappingReader;
 use rizwanjiwan\commonorm\Mapping\Model;
+use rizwanjiwan\commonorm\PrimaryKeyLookup;
 
 /** Deterministic generation of explicit typed methods; editable concrete classes are created once. */
 class Generator
@@ -221,9 +222,10 @@ class Generator
             .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->query->addOrderBy(".var_export($expression, true).", \$direction->value);\n        return \$this;\n    }\n";
     }
 
-    /** Generate typed queries, single-key lookups, and native MySQL/SQLite composite-generated-key inserts.
+    /** Generate typed queries, primary-key lookups, and native MySQL/SQLite composite-generated-key inserts.
      * Single scalar or association-derived identifiers use Doctrine's managed-entity lookup.
      * Composite identifiers have no findPk() method because every key component is required.
+     * Batch lookups accept only supported primitive single keys; other shapes reject findPks() explicitly.
      * A fresh model is inserted through the owning manager's connection because ORM cannot generate
      * part of a composite identifier. Schema preparation supplies the native identity column.
      * @param Model $model Mapped model.
@@ -242,13 +244,18 @@ class Generator
             .'    public function query(): '.$queryClass."\n    {\n        return new ".$queryClass."(\$this->entityManager);\n    }\n";
         $ids = 0;
         $identifier = null;
+        $identifierExpression = '';
         $generated = null;
         foreach ($model->fields as $field) {
-            if ($field->identifier) { $ids++; $identifier = $field; }
+            if ($field->identifier) { $ids++; $identifier = $field; $identifierExpression = 'e.'.$field->name; }
             if ($field->generated) { $generated = $field; }
         }
         foreach ($model->associations as $association) {
-            if ($association->identifier) { $ids++; $identifier = $this->targetField($association); }
+            if ($association->identifier) {
+                $ids++;
+                $identifier = $this->targetField($association);
+                $identifierExpression = 'IDENTITY(e.'.$association->name.')';
+            }
         }
         if ($ids === 1 && $identifier !== null) {
             $type = $identifier->phpType();
@@ -261,6 +268,28 @@ class Generator
                 .'     * @throws \\Exception If Doctrine cannot resolve the mapping or execute the lookup.'."\n"
                 .'     */'."\n"
                 .'    public function findPk('.$type.' $id): ?\\'.$model->class."\n    {\n        return parent::find(\$id);\n    }\n";
+        }
+        if ($ids === 1 && $identifier !== null && $identifier->labels() === [] && in_array($identifier->type, PrimaryKeyLookup::SUPPORTED_TYPES, true)) {
+            $code .= '    /** Fetch complete primary keys as stable, request-local lookup membership.'."\n"
+                .'     * Deduplicates in first-request order; empty input executes no SQL. Reads at most 900'."\n"
+                .'     * keys per SELECT, plus a bounded collation check for unresolved text beside found rows.'."\n"
+                .'     * Reuses managed objects without flushing or refreshing; pending inserts remain absent.'."\n"
+                .'     * Later inserts require a new lookup. Result reads execute no SQL.'."\n"
+                .'     * @param list<'.$identifier->phpType().'> $ids Complete keys; derived IDs use their root scalar value.'."\n"
+                .'     * @return \\rizwanjiwan\\commonorm\\PrimaryKeyLookup<'.$identifier->phpType().', \\'.$model->class.'> Requested/found/missing membership in request order.'."\n"
+                .'     * @throws \\InvalidArgumentException If IDs are invalid or text keys do not use their stored spelling.'."\n"
+                .'     * @throws \\Exception If mapping, conversion, execution, or hydration fails.'."\n"
+                .'     */'."\n"
+                .'    public function findPks(array $ids): \\rizwanjiwan\\commonorm\\PrimaryKeyLookup'."\n    {\n"
+                .'        return $this->findPrimaryKeys($ids, '.var_export($identifierExpression, true).', '.var_export($identifier->type, true).");\n    }\n";
+        } else {
+            $code .= '    /** Reject batch lookups without a supported single primitive primary key.'."\n"
+                .'     * @param array<mixed> $ids Unsupported batch request; never matched as a partial key.'."\n"
+                .'     * @return \\rizwanjiwan\\commonorm\\PrimaryKeyLookup<int|string, \\'.$model->class.'> Never returned for this mapping.'."\n"
+                .'     * @throws \\LogicException Always; use inherited find() with the complete identifier instead.'."\n"
+                .'     */'."\n"
+                .'    public function findPks(array $ids): \\rizwanjiwan\\commonorm\\PrimaryKeyLookup'."\n    {\n"
+                ."        throw new \\LogicException('findPks() requires a supported single integer/string primary key; use find() with the complete identifier for this model.');\n    }\n";
         }
         if ($ids > 1 && $generated !== null) {
             $columns = [];
