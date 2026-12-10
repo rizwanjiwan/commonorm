@@ -116,6 +116,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `Criteria::DESC` | Generated project `SortDirection::DESC` |
 | `getCreated('Y-m-d')` | `getCreated()?->format('Y-m-d')` at the presentation boundary |
 | `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
+| Repeated child queries for many authorized owners | Generated child repository `findByOwnerIds($ids)` and retained `ChildLookup` lists |
 
 Generated repository `findPk()` delegates to Doctrine's inherited `find()` and returns the concrete entity or `null`. Integer keys accept `int`, string/GUID keys accept `string`, and BIGINT accepts `int|string` without casting numeric strings. A single association-derived key accepts its root scalar type, including supported derived chains. An unmanaged existing key loads from the database; subsequent lookups in the same manager reuse the object without another SELECT. Missing rows return `null` and are not separately cached.
 
@@ -144,6 +145,36 @@ unsupported key batches explicitly throw `LogicException`; keep complete
 identifier lookups for those models. Rebuild bases and check handwritten
 `findPks()` signatures before loading the updated classes. The PHP API addition
 alone requires no database migration.
+
+For repeated child reads, an owning `owner` association with scalar accessor
+`ownerId` generates `Child::getRepository($manager)->findByOwnerIds($ownerIds)`.
+Its typed `ChildLookup<TKey, Child>` provides `get($ownerId)` lists,
+`getRequestedIds()`, and `getEmptyIds()`. Every requested key has a complete list
+ordered by all child primary-key components ascending. Existing owners without
+children and nonexistent owners both return `[]`; unrequested keys throw
+`InvalidArgumentException`. Result reads execute no SQL. Selection uses at most
+900 unique owner-key parameters per chunk, with a possible bounded text-collation
+check. Child counts are not capped by that parameter limit.
+
+Fetch independent payments, dynamic fields, emails, and phones separately.
+Loading their entities through these batches does not initialize a parent's
+Doctrine collection. Replace repeated collection reads with explicit result
+lists where appropriate. Keep authorization, tenant/date/state rules, balance
+logic, and unsaved defaults in their existing application operations. Repository
+batches respect enabled Doctrine filters; independent query predicates do not
+apply. Batches retain managed edits without flushing. Stored foreign keys define
+group membership even when a managed child has an unflushed owner change. Later
+writes and filter changes need a new batch. Discard results at request/job
+boundaries, as with `PrimaryKeyLookup`.
+
+Supported owner keys follow the `findPks()` identity rules, including exact
+stored foreign-key spelling for text and lossless BIGINT normalization. Derived
+owner keys and composite child keys are supported. Existing restrictions still
+reject composite owner relationships and unsupported mappings. Other unsupported
+generated scalar owner types explicitly throw `LogicException` from the batch
+method. Rebuild and check bases, then review handwritten `findBy...Ids()` method
+signatures. No database migration is needed solely for this API addition. See
+[child batches](QUERIES.md#batch-child-lookups) for examples and exact boundaries.
 
 Use `exists()` for a boolean presence check. It retains criteria and typed bindings, overrides any existing limit (including zero), and leaves the source query unchanged. A concrete query's offset still applies: ordinary joins skip SQL rows, while `distinct()` and collection pagination skip distinct roots. The check omits ordering only on its clone and bypasses the collection paginator. Earlier commonorm versions delegated to `findOne()` and could run `postLoad`; callers that need a loaded model or its load hooks must use `findOne()` or `requireOne()`. See [existence checks](QUERIES.md#ordering-and-results).
 

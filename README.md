@@ -133,6 +133,15 @@ Managed objects are reused; later inserts require a new lookup. See
 [batch primary-key lookups](docs/QUERIES.md#batch-primary-key-lookups) for key
 normalization, supported shapes, collations, and request/job lifetime.
 
+Generated owning relationships also provide child batches such as
+`Payment::getRepository($manager)->findBySaleIds($saleIds)`. The typed
+`ChildLookup<TKey, Payment>` returns a complete ordered list for each requested
+key, including `[]` for no matching children, and rejects unrequested keys.
+Fetch independent child types separately in bounded owner-key chunks. Result
+reads execute no SQL and do not initialize parent collections. See
+[batch child lookups](docs/QUERIES.md#batch-child-lookups) for identity rules,
+ordering, known empties, filters, and collection boundaries.
+
 For bounded cleanup that can bypass ORM removal behavior, `deleteBulk()` selects complete scalar identifiers and deletes them together. It requires an explicit limit and an empty manager by default, preserves caller transactions, and never flushes or clears managed work. ORM events, removal cascades, and implicit version checks are bypassed; database constraints remain active. See [bulk deletion](docs/QUERIES.md#bounded-bulk-deletion) for supported keys/joins, parameter chunking, and the explicit stale-state option.
 
 ## One CLI

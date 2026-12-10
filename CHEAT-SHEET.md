@@ -143,6 +143,33 @@ new lookup. Discard old results at request/job boundaries. Review handwritten
 [batch lookups](docs/QUERIES.md#batch-primary-key-lookups) for exact types,
 collation behavior, SQL counts, and lifetime rules.
 
+For complete child lists across several authorized owners, use the generated
+method for the owning association. Assuming `Payment` maps `sale`/`saleId`:
+
+```php
+$payments = Payment::getRepository($manager)->findBySaleIds([30, 20, 30]);
+$salePayments = $payments->get(30);         // list<Payment>, primary key ascending
+$empty = $payments->get(20);               // [] when no matching children exist
+$requested = $payments->getRequestedIds(); // [30, 20]
+$emptyIds = $payments->getEmptyIds();       // Requested keys with empty lists
+// $payments->get(40) throws InvalidArgumentException: never requested.
+```
+
+`ChildLookup<TKey, Payment>` records complete lists, including known empties;
+an empty list does not establish owner existence. Input types and normalization
+follow `findPks()`. Selection uses at most 900 owner keys per chunk plus a
+possible bounded collation check; result reads execute no SQL. All child
+primary-key components determine ordering. Composite child keys and supported
+derived owner keys work; composite owner relationships remain unsupported.
+
+Fetch payments, fields, emails, and phones separately through their own
+repositories. The result does not initialize parent collections, flush pending
+writes, or create domain defaults. Managed objects retain edits; grouping uses
+stored foreign keys. Later database/filter changes need a new batch. Keep
+authorization in application queries, rebuild bases, and review conflicting
+`findBy...Ids()` methods. See [child batches](docs/QUERIES.md#batch-child-lookups)
+for exact types, limits, collations, and collection boundaries.
+
 ### 1.5 Check whether a matching row exists
 
 ```php

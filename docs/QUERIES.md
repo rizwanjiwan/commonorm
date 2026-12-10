@@ -178,6 +178,116 @@ After updating commonorm, run `vendor/bin/commonorm build` and
 `findPks()` against the generated signature. Rebuilding preserves concrete files;
 adding these PHP methods alone needs no database migration.
 
+## Batch child lookups
+
+Each generated owning relationship provides a repository method that fetches
+children for several complete owner keys. A `Payment` mapping with a `sale`
+association and scalar accessor `saleId` receives `findBySaleIds()`:
+
+```php
+$payments = Payment::getRepository($manager)->findBySaleIds([30, 20, 10, 30]);
+
+$requestedIds = $payments->getRequestedIds(); // [30, 20, 10]
+$salePayments = $payments->get(30);          // list<Payment>, including every match
+$empty = $payments->get(20);                // [] if sale 20 has no matching payments
+$emptyIds = $payments->getEmptyIds();       // Requested keys with no matching payments
+// $payments->get(40) throws InvalidArgumentException: 40 was never requested.
+```
+
+The result is a `ChildLookup<TKey, Payment>`. Native result accessors return PHP
+arrays; generic PHPDoc narrows `get()` to `list<Payment>`. Every requested key
+receives a complete list, including an empty list. An existing owner without
+children and a nonexistent owner both produce `[]`. Use the owner's `findPks()`
+separately when owner existence matters. Completeness applies to rows visible
+through this manager's enabled Doctrine filters at selection time.
+
+1. **Names and relationship roles:** method names use the generated scalar
+   accessor name with `findBy` before it and `s` after it. `ownerId` gives
+   `findByOwnerIds()`; a configured `contactId` gives `findByContactIds()`.
+   Two associations to the same target remain separate: `owner` and `reviewer`
+   produce `findByOwnerIds()` and `findByReviewerIds()`. Null foreign keys are
+   not matched because batch owner keys cannot be null.
+2. **Input and identity:** input must be a PHP list. The complete request is
+   validated and deduplicated before SQL. Requested and empty IDs retain
+   first-request order and representation. The [primary-key batch rules](#batch-primary-key-lookups)
+   also apply here: integer types require `int`; string, text, ASCII-string, and
+   GUID require `string`; BIGINT accepts `int|string` and normalizes decimal
+   signs/zeros without truncation. These rules also apply to `get()`.
+3. **Supported mappings:** existing owning, single-column many-to-one and
+   one-to-one relationships are supported, including derived owner identifiers.
+   Owners must have a complete supported single primitive key. Existing
+   generation restrictions still reject composite owner relationships and
+   unsupported mappings. Where the relationship can be generated, unsupported
+   owner types such as ordinal-enum, decimal, boolean, floating-point, and date
+   explicitly throw `LogicException` from the batch method, even for empty input.
+   Child models may have composite identifiers, including association components.
+   Database restrictions still apply; for example, MySQL cannot use a TEXT column
+   as an ordinary referenced primary key.
+4. **Order and query bounds:** each owner's children follow all child
+   primary-key components ascending, in mapping identifier order and using
+   database ordering. These methods have no per-owner limit or custom order;
+   use an explicitly filtered/ordered query when different behavior is needed.
+   Empty supported requests execute no SQL. Each chunk contains at most
+   **900 unique owner-key parameters** and uses one entity SELECT. A partially
+   matched text/GUID chunk can add one scalar collation check over unresolved
+   keys, also bounded to 900 parameters. The parameter budget does not limit
+   how many children an owner can have: every match is loaded into memory.
+   Eager mappings and lifecycle listeners can execute additional SQL themselves.
+5. **Collations:** use the exact stored foreign-key spelling. A case, accent,
+   or trailing-space variant that the database matches but PHP considers
+   different raises `InvalidArgumentException`, including when the exact spelling
+   is also requested or occurs in another chunk. A variant the database does not
+   match receives an ordinary empty list. This preserves exact lookup identity
+   across SQLite and MySQL collation differences.
+
+Fetch each independent child type separately. For example, assuming the named
+associations exist in these models' XML:
+
+```php
+// Supply owner keys from the application's authorized selection.
+$payments = Payment::getRepository($manager)->findBySaleIds($saleIds);
+$fields = FieldValue::getRepository($manager)->findByContactIds($contactIds);
+$emails = ContactEmail::getRepository($manager)->findByContactIds($contactIds);
+$phones = ContactPhone::getRepository($manager)->findByContactIds($contactIds);
+
+foreach ($contactIds as $contactId) {
+    $contactFields = $fields->get($contactId);
+    $contactEmails = $emails->get($contactId);
+    $contactPhones = $phones->get($contactId);
+    // Apply application defaults and presentation rules here.
+}
+```
+
+Query counts grow with bounded owner chunks per child type. Independent
+collections are not joined together, so their row counts do not multiply each
+other. Loading child entities does **not** initialize an owner's Doctrine
+collection. Read the explicit batch lists. Generated inverse collections remain
+unsupported; existing handwritten collection access can still execute SQL.
+Reading a result list executes no SQL, but accessing a lazy relationship on an
+entity in that list can perform its normal Doctrine read.
+
+Membership and list structure stay fixed in the result, while child entities
+remain managed and mutable. Grouping uses the selected stored foreign key,
+so an unflushed change to a child's owner does not move that object between
+batch lists. The batch does not flush or refresh; pending inserts are absent,
+and managed child edits remain visible on the returned objects. Later inserts,
+deletes, reassignments, or filter changes require a new batch. Chunks are separate
+reads and do not promise one atomic database snapshot. There is no global,
+repository, or manager-level empty-list cache. Discard results at request/job
+boundaries; retained old results still hold their original, possibly detached,
+object references.
+
+Independent `query()` predicates do not apply to repository batches. Keep
+authorization, tenant, state, date, balance calculations, and unsaved default
+models in application operations that already own those rules. Passing an owner
+key does not authorize access to its children.
+
+After updating commonorm, run `vendor/bin/commonorm build` and
+`vendor/bin/commonorm build --check`. Review handwritten repository methods
+matching the generated `findBy...Ids()` names before loading rebuilt classes.
+Concrete files are preserved. Adding this PHP API alone requires no database
+migration.
+
 ## Comparisons and values
 
 Equality is the default. Pass the generated comparison enum to change it:

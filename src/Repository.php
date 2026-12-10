@@ -118,6 +118,83 @@ abstract class Repository extends EntityRepository
         return new PrimaryKeyLookup($type, $ids, $foundByKey);
     }
 
+    /** Fetch complete child lists through one generated owning relationship, without initializing parent collections.
+     * Validate and deduplicate the full request before SQL. Group using stored foreign-key scalars,
+     * rather than entity getters, so lazy or edited relationships cannot change selected membership.
+     * Each bounded chunk is a separate database read. Managed objects retain unflushed edits;
+     * pending inserts are not included, and no manager or repository cache records empty lists.
+     * @template TKey of int|string
+     * @param list<TKey> $ids Complete owner keys in requested order.
+     * @param string $expression Generated owning-association IDENTITY expression.
+     * @param string $type Supported mapped DBAL owner-key type.
+     * @return ChildLookup<TKey, T> Complete lists ordered by every child primary-key component ascending.
+     * @throws InvalidArgumentException If input is invalid or text keys cannot be correlated exactly.
+     * @throws \LogicException If the owner-key type is unsupported.
+     * @throws \Exception If mapping, conversion, query execution, or hydration fails.
+     */
+    protected function findChildrenByOwnerKeys(array $ids, string $expression, string $type): ChildLookup
+    {
+        if (!array_is_list($ids)) {
+            throw new InvalidArgumentException('Batch owner keys must be supplied as a list.');
+        }
+        $normalizedIds = [];
+        foreach ($ids as $id) {
+            $normalized = PrimaryKeyLookup::normalizeId($id, $type);
+            $normalizedIds[serialize($normalized)] = $normalized;
+        }
+        // Empty requests must work without resolving a platform or opening a lazy connection.
+        if ($normalizedIds === []) { return new ChildLookup($type, $ids, []); }
+        $childrenByKey = [];
+        $identifierType = Type::getType($type);
+        $platform = $this->entityManager->getConnection()->getDatabasePlatform();
+        $metadata = $this->entityManager->getClassMetadata($this->getClassName());
+        foreach (array_chunk($normalizedIds, self::BATCH_PARAMETER_LIMIT, true) as $chunk) {
+            $values = array_values($chunk);
+            $bindingType = is_int($values[0]) ? ArrayParameterType::INTEGER
+                : ($type === Types::ASCII_STRING ? ArrayParameterType::ASCII : ArrayParameterType::STRING);
+            // An explicit entity result alias also enables mixed hydration for association-only models.
+            $query = $this->createQueryBuilder('e')->select('e AS child')->addSelect($expression.' AS ownerKey')
+                ->where($expression.' IN (:commonorm_owner_ids)')->setParameter('commonorm_owner_ids', $values, $bindingType);
+            foreach ($metadata->getIdentifierFieldNames() as $field) {
+                $query->addOrderBy($metadata->hasAssociation($field) ? 'IDENTITY(e.'.$field.')' : 'e.'.$field, 'ASC');
+            }
+            // Mixed hydration rows are a Doctrine payload, consumed only at this boundary.
+            $rows = $query->getQuery()->getResult();
+            $matchedKeys = [];
+            foreach ($rows as $row) {
+                // IDENTITY() projections need explicit DBAL conversion, including derived BIGINT keys.
+                $id = $identifierType->convertToPHPValue($row['ownerKey'], $platform);
+                $key = serialize(PrimaryKeyLookup::normalizeId($id, $type));
+                if (!array_key_exists($key, $chunk)) {
+                    throw new InvalidArgumentException('Batch owner keys matched a different stored identifier; string keys must use the stored spelling.');
+                }
+                $matchedKeys[$key] = true;
+                $childrenByKey[$key][] = $row['child'];
+            }
+            if ($rows !== [] && $bindingType !== ArrayParameterType::INTEGER && $type !== Types::BIGINT) {
+                $unresolved = [];
+                foreach ($chunk as $key => $id) {
+                    if (!isset($matchedKeys[$key])) { $unresolved[$key] = $id; }
+                }
+                if ($unresolved !== []) {
+                    // A collation alias beside its stored spelling must not become a false empty list.
+                    // Check only bounded unresolved keys and do not add rows from this later read.
+                    $check = clone $query;
+                    $check->select($expression.' AS ownerKey')->resetDQLPart('orderBy')
+                        ->setParameter('commonorm_owner_ids', array_values($unresolved), $bindingType);
+                    foreach ($check->getQuery()->getScalarResult() as $row) {
+                        $id = $identifierType->convertToPHPValue($row['ownerKey'], $platform);
+                        $key = serialize(PrimaryKeyLookup::normalizeId($id, $type));
+                        if (isset($matchedKeys[$key])) {
+                            throw new InvalidArgumentException('String batch owner keys must use the stored spelling of each identifier.');
+                        }
+                    }
+                }
+            }
+        }
+        return new ChildLookup($type, $ids, $childrenByKey);
+    }
+
     /** Persist one model and flush its manager's unit of work.
      * @param T $model Model belonging to this repository.
      * @return void
