@@ -448,3 +448,66 @@ The package acceptance checks pass on the exact runtimes above. PHP examples
 were parsed without executing application code. These fixture query counts do
 not establish production timings or execution plans; consuming-application
 integration and rollout remain separate. Changes remain local and uncommitted.
+
+## Bounded CSV export example (issue #15)
+
+The [export example](examples/export-report-rows.php) is exercised by
+`BoundedCsvExportTest` after substituting only its application namespace.
+Independent XML models and rows are generated in a unique temporary project.
+A file-backed SQLite database allows the real `Project::createManager()` path
+to open a separate connection. The fixture's concrete factory adds DBAL SQL
+logging and ORM hydration observations; it does not replace the query methods
+or return mocked query results.
+
+| Check | Result |
+| --- | --- |
+| Unchanged non-MySQL baseline, PHP **8.6.0**, SQLite **3.54.1** | **440 tests, 10,012 assertions; passed** |
+| Final full non-MySQL suite, PHP **8.6.0**, SQLite **3.54.1** | **464 tests, 10,488 assertions; passed** |
+| Final full non-MySQL suite in Docker, PHP **8.5.13**, SQLite **3.46.1** | **464 tests, 10,488 assertions; passed** |
+| All **52 PHP snippets** in README and guides, plus the new factory template | **Parsed on PHP 8.6.0 and 8.5.13** |
+| Changed PHP syntax and local Markdown file/heading links | **Passed** |
+
+The full suites include **24 new export cases**. Installed dependencies were
+Doctrine ORM **3.8.0**, DBAL **4.6.0**, and PHPUnit **12.5.48**. Observed full-suite
+memory was **243 MB** on the host and **239 MB** in Docker, within the existing
+test-only **512M** limit. Those figures describe the package test process, not
+an application's export memory or a benchmark comparison.
+
+The checks establish the following behavior:
+
+1. Five authorized roots with ID gaps and a zero key export exactly once in
+   ascending order across two full chunks and one partial chunk. Interleaved
+   roots from another tenant remain excluded from every chunk. CSV content is
+   independently checked, including commas, quotes, backslashes, and newlines.
+2. The fixture uses three bounded root SELECTs and three bounded owner SELECTs,
+   with no pagination COUNT or growing OFFSET. Two rows reach output before the
+   second root read. An exact batch multiple adds one final empty root SELECT;
+   an empty batch issues no owner SELECT.
+3. Weak references show that previous root models and owner lookups are gone
+   before the next root read. The dedicated identity map is empty at each
+   boundary and contains at most four managed objects in the two-root fixture.
+   No absolute memory or timing threshold is asserted.
+4. Empty input, explicit row caps, normal file replacement, missing owners,
+   initialization/query failures, zero-byte and positive incomplete output
+   writes, and final flush failure use the documented cleanup/error paths.
+5. The caller's static scope, separate manager/connection, active transaction,
+   pending edit, and pending insert survive the relevant export paths. Pending
+   writes remain flushable by their caller after success, early termination,
+   and later output failure. The export issues no data writes itself.
+
+The full-suite commands were:
+
+```sh
+composer test -- --exclude-group mysql
+docker compose run --build --rm --no-deps php php vendor/bin/phpunit --exclude-group mysql
+docker compose down
+```
+
+The Docker invocation uses the checkout's installed dependencies and starts
+only PHP. MySQL tests were excluded; no MySQL or application database was opened
+for this change. Existing runtime, generated-query, and persistence code was
+unchanged. The [guide](QUERIES.md#bounded-csv-exports) records unsupported
+key/sort/fetch shapes, authorization of related data, concurrent changes,
+snapshot choices, child-size and buffering limits, partial-output handling, and
+the measurements required for consuming-application adoption. No consuming
+application was edited, converted, benchmarked, or deployed.

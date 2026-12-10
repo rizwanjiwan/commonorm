@@ -123,6 +123,12 @@ Chained filters combine with AND. Concrete query methods can combine generated f
 
 Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composition, all comparisons, custom DQL/SQL, joins, ordering, result methods, pagination, limits, and cloning.
 
+For large CSV reports, the [bounded export guide](docs/QUERIES.md#bounded-csv-exports)
+and its [tested application example](docs/examples/export-report-rows.php) show
+authorized integer-ID batches, related lookups, immediate row writes, and owned
+resource cleanup. They also describe concurrency and buffering limits, and the
+application measurements needed to establish actual memory and query savings.
+
 Related-record searches use generated child scopes: when `Communication` maps a `file` association,
 `$files->useCommunicationQuery()->asExists()->filterByType($type)->end()` adds one complete EXISTS
 predicate to the retained file query. Use `asNotExists()` with the same universal `end()` for

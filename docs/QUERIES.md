@@ -182,6 +182,188 @@ A new model with all composite ID components explicitly supplied can use
 it. Do not persist the original object after native `save()` as if it were new.
 See [the complete composite-ID contract](SCHEMA.md#generated-composite-identifiers).
 
+## Bounded CSV exports
+
+Use the complete [CSV export example](examples/export-report-rows.php) when a
+report can read roots in ascending immutable integer-ID order. It uses the
+existing generated query and batch-lookup methods. Copy it into the application
+and adapt the namespace, models, authorization, and CSV fields together. It is
+an application example, outside the package's public runtime API.
+
+The independent example models have this supported shape:
+
+| Model | Mapped fields | Assumptions |
+| --- | --- | --- |
+| `ReportRow` | `id`: integer primary key; `tenantId`: integer; `ownerId`: integer; `label`: string | The ID is unique, stable, immutable, and fits a PHP `int`. Tenant membership is checked on every chunk. |
+| `Owner` | `id`: integer primary key; `label`: string | Shared reference labels, authorized for every selected root. One owner per root, with no collection fetched. |
+
+`ownerId` is a scalar field in this example. There is no need to traverse an
+association or load a child collection. Generate these models normally from
+standard XML; the tests create their own mappings and database independently of
+any application.
+
+After application authorization supplies `$authorizedTenantId`, a caller can
+use the copied file as follows:
+
+```php
+use rizwanjiwan\commonorm\Runtime\Project;
+use function App\Export\exportReportRows;
+
+require __DIR__.'/vendor/autoload.php';
+require __DIR__.'/examples/export-report-rows.php';
+
+$project = new Project(__DIR__);
+$written = exportReportRows(
+    $project,
+    __DIR__.'/tmp/report.csv',
+    $authorizedTenantId,
+    batchSize: 100,
+    maxRows: null
+);
+```
+
+The application must create the destination directory and validate the path.
+The function opens the destination with `wb`, replacing an existing file. A
+positive batch size is required; an optional nonnegative `maxRows` stops after
+that many data rows. `maxRows: 0` writes only the header without a root SELECT.
+Every call starts from the first matching ID; this example has no durable
+resume/checkpoint contract. Invalid size options fail before opening output.
+
+### Read, write, and release each batch
+
+The example performs these steps:
+
+1. Create a dedicated manager through `Project::createManager()` without passing
+   a connection. This must return a fresh manager and a separate connection.
+   The package factory does so. A concrete application factory must preserve
+   that ownership policy when using this example.
+2. Write the header. Read roots with `filterByTenantId()`, `orderById()`, and
+   `limit()`. Starting at the second batch, add
+   `filterById($lastId, Comparison::GREATER_THAN)`. A null initial cursor includes
+   valid zero or negative IDs. Every new root query reapplies authorization.
+3. Collect only that batch's owner keys and call `findPks()`. Write each CSV
+   record immediately. A scratch stream holds only one encoded row so the
+   number of copied bytes can be checked for incomplete output writes. CSV
+   quoting uses `fputcsv()` with an explicit empty escape string and CRLF line
+   endings. The last-emitted ID advances after the output accepts the row.
+4. Clear only the dedicated manager, then unset the root list, lookup, query,
+   keys, and loop variables. Doctrine's `clear()` alone does not free objects
+   still held by application variables. The next batch starts without those
+   references. Each related lookup is rebuilt for the new batch.
+5. Stop at a partial/empty batch or the explicit row cap. Flush and close the
+   output. A `finally` block closes the row buffer, manager, connection, and any
+   still-open output on success, exceptions, and early termination.
+
+This loop never calls `paginate()`, a query's `count()`, `flush()`, `beginJob()`,
+or `useManager()`. It does not change static query scope. The caller's manager,
+connection, transaction, and pending writes remain caller-owned. A separate
+connection cannot see those uncommitted writes; export only committed data, or
+design a different explicit ownership policy when that is unsuitable. Do not
+pass a shared connection to this function or change its factory to return one:
+its cleanup closes the connection it owns.
+
+For five matching rows and a batch size of two, the independent fixture uses
+three root SELECTs and three owner SELECTs. The first two rows are written
+before the second root read. An exact multiple uses one final empty root read;
+no owner read follows an empty batch. Integer owner keys deduplicate, and
+`findPks()` splits more than 900 unique keys into its existing bounded parameter
+chunks. These query counts assume the example's mappings and no listeners or
+eager relationships that issue their own SQL.
+
+### Authorization, consistency, and output failures
+
+1. **Authorization:** pass the tenant authorized by the application, rather
+   than trusting a request's tenant ID. `findPks()` is not an authorization API.
+   Here its keys come from authorized roots and refer to shared labels. If
+   related records need tenant or visibility restrictions, use an authorized
+   related query or configure the required Doctrine filters on the dedicated
+   manager. A fresh manager does not inherit enabled filters or parameters
+   from the caller's default manager. Root authorization and related access
+   must both be correct before adoption.
+2. **Concurrent changes:** the default loop reads separate statements, not one
+   fixed snapshot. A later insert with a greater ID can appear; an insert
+   behind the cursor cannot. Deletes or authorization/filter changes before
+   selection can remove rows. Moving an already emitted ID ahead of the cursor
+   can repeat it, which is why IDs must remain immutable. Labels and owners can
+   change between root and related reads. Even an initially empty/partial last
+   read can be followed by a later insert that this export never sees.
+3. **Snapshots and finite membership:** choose the required consistency before
+   adapting the example. A transaction with suitable database isolation on the
+   dedicated read connection can provide a consistent database snapshot; check
+   the engine and operational cost of a long transaction. A captured maximum
+   ID, reapplied as an upper bound on every root query, can prevent following
+   newly allocated higher IDs but does not freeze updates, deletes, or filter
+   membership. Neither option is implemented implicitly here. The cursor
+   establishes ordering, not snapshot consistency or an application-wide
+   exactly-once guarantee.
+4. **Failures and publication:** missing required owners, failed or incomplete
+   output writes, and failed final flushes throw `RuntimeException`. Database
+   and factory failures keep their existing exception boundaries. No failed
+   output write is retried. The destination can contain a partial header or
+   partial data row after failure. Log/report the exception at the existing
+   application boundary, and discard incomplete output. For downloads or
+   published files, write to an application-owned temporary file and publish
+   only after success. Atomic publication, durable checkpoints, resumable
+   downloads, and connection-abort handling need their own application policy.
+
+### Supported bounds and unsupported shapes
+
+The root batch contains at most `batchSize` models. Owner IDs and the owner
+lookup are proportional to that batch, and only one serialized CSV row is
+buffered by the example. Field sizes still matter: one enormous text value can
+consume substantial memory. Test observers retain SQL and CSV only to verify
+behavior; do not keep an ever-growing query log or collect all output rows in
+the consuming export.
+
+The same approach can use supported to-one fetches when they preserve one row
+per root and their related objects remain bounded and are released. This
+example tests root-only reads and a separate bounded owner lookup. Composite,
+string, BIGINT-string, mutable, or nonunique cursor keys; descending order;
+user-selected sorts; aggregate/grouped reads; and root-multiplying collection
+fetches need a separately designed ordering and continuation rule. Do not
+substitute them into this integer cursor loop unchanged.
+
+Fetching complete children with `findByOwnerIds()` bounds the number of owner
+keys, not the number of children. One owner may have millions of children, so a
+small root batch can still lead to an unbounded child collection. Do not join
+or preload such a collection in this example. Use a separately bounded child
+query or a report design with explicit child-size limits when needed.
+
+Doctrine's [`toIterable()` restrictions](https://www.doctrine-project.org/projects/doctrine-orm/en/3.8/reference/batch-processing.html)
+also matter when considering alternatives: collection-valued fetch joins cannot
+be hydrated incrementally that way, and a database client can buffer results
+outside PHP's reported memory. This example completes separate bounded SELECTs
+instead of opening one unbounded result cursor. A driver can still buffer each
+selected batch, and eager mappings/listeners can add work outside these bounds.
+PHP output buffering, reverse proxies, and the browser may also delay delivery
+or buffer the whole response. Writing early to a stream does not establish
+early delivery to a user. Measure process memory and the actual output path,
+not just `memory_get_peak_usage()`.
+
+### Adopt and measure in a consuming export
+
+Package fixtures establish ordering, authorization, streaming progress,
+resource release, and SQL shape. They do not establish production memory or
+query savings. Application adoption is separate work:
+
+1. Identify the current all-entity read, related lazy loads, retained caches,
+   and complete CSV-row array. Replace them with an authorized, stable-ID batch
+   query, batch-related reads, immediate row writes, and explicit cleanup.
+   Preserve the application's columns, formatting, permissions, and errors.
+2. Choose the manager/connection ownership, consistent-snapshot requirements,
+   child-list limits, cancellation behavior, and partial-file publication
+   policy. Reapply all applicable filters on the new manager. Confirm suitable
+   indexes and actual query plans for the filtered ascending-ID reads.
+3. Compare the same committed dataset, permissions, and output fields before
+   and after. Check row count, stable ordering, duplicate/missing IDs, and CSV
+   content. Record batch size, data volume, root/related query counts, rows
+   hydrated, time to first output row, total duration, peak PHP memory, and peak
+   process/container memory. Keep measurement instrumentation bounded too.
+4. Repeat at increasing dataset sizes and realistic field/child sizes. Confirm
+   memory depends on the selected batch and related data rather than total
+   exported rows. Test through the real file/download stack and exercise
+   cancellation and output failures before production adoption.
+
 ## Look up a primary key
 
 Use the generated repository `findPk()` when the complete lookup is one primary-key value:
