@@ -39,7 +39,7 @@ Generated model properties are explicitly declared and typed. The concrete entit
 6. A managed reference does not prove existence or ownership. Preserve authorization before assigning identifiers or related objects.
 7. Explicitly query child records through their authorized owner. Do not invent inverse collection compatibility methods to make old callers work.
 8. Use `joinRelation(true)` when an affected query needs related objects without per-row reads. Test query counts where material.
-9. Keep frontend DTOs at controller/serialization boundaries. Queries, entities, repositories, and `Page<Model>` do not depend on frontend request/response DTOs.
+9. Keep frontend DTOs at controller/serialization boundaries. Entity queries, entities, repositories, and `Page<Model>` do not depend on frontend request/response DTOs. Aggregate report DTOs are application-owned typed database results; keep them independent of frontend payloads.
 10. Use the generated project's `Comparison` and `SortDirection` enums. Use public entity label constants for enums; preserve physical column constants for identifiers. Bind values and validate requested sorting through named methods. `LIKE`/`NOT_LIKE` require strings; numeric operands are rejected, while numeric strings and percent/underscore wildcard behavior remain valid. LIKE binding does not escape those wildcards.
 11. `findOne()` returns the first row or null; `requireOne()` throws when none match and does not enforce uniqueness. `exists()` executes one scalar SELECT without loading entities or running `postLoad`; it overrides the source limit, including zero, and retains any concrete-query offset. Collection offsets use distinct root identifiers without the entity paginator. `count()` ignores ordering and limits. Existence/pagination/count/first-result methods use clones; normal assignment shares the mutable query. A clone still shares its entity manager. See [result and pagination examples](QUERIES.md#ordering-and-results).
 12. For a developer-owned comparable DQL expression, add a typed concrete query method using protected `addFilter()` and an explicit DBAL type. Keep expressions out of request input. Direct builder `where()`/`andWhere()`/`orWhere()` can be discarded by a later generated filter or completed group, leaving stale bindings. Do not present that combination as order-independent. There is no `whereSql()` or public `getQueryBuilder()` API.
@@ -77,6 +77,27 @@ Generated model properties are explicitly declared and typed. The concrete entit
     with bases after upgrading; keep concrete queries extendable. Child scopes
     reject ordering, limits, fetch selections, and terminal execution. See
     [related predicates](QUERIES.md#related-record-exists-and-not-exists).
+
+## Aggregate reports
+
+1. Apply generated/concrete entity filters before `aggregate()`. Use generated named grouping,
+   aggregate, HAVING, and sort methods, then `findAs(ReportDto::class)`. One scalar SELECT returns
+   typed report objects without entity hydration. Aliases match ordinary typed constructor parameters;
+   optional unselected parameters retain defaults. Validate the full result type even for empty reports.
+2. Preserve exact-input SUM/AVG results as numeric strings. Counts are integers; mapped extrema and
+   grouping keys retain their PHP types. Ungrouped empty aggregates and nullable inputs can return NULL.
+   Do not narrow totals to integers or float money values. SQLite integer SUM overflow and approximate
+   decimal/average arithmetic remain database limits; MySQL precision/scale also remain database-owned.
+3. Aggregate snapshots retain complete WHERE conditions, bindings, EXISTS predicates, and the same
+   manager. Source bounds/order/fetch selections do not constrain input. Apply report ordering/limits
+   on the returned builder. Ordinary field ordering requires grouping that field. Enabled Doctrine
+   filters are evaluated when the report executes; do not describe them as frozen manager state.
+4. Accepted joins must be mapped owning to-one paths. Reject multiplying/arbitrary joins and existing
+   source grouping, hints, indexing, or partial/scalar selections. Do not repair duplicated totals with
+   SUM(DISTINCT value). Prefer existing child EXISTS predicates for root qualification.
+5. Rebuild `query/aggregate/` and entity-query bases after upgrading; preserve concrete queries and
+   report DTOs. Do not invent public SQL fragments, result arrays, custom hydrators, or entity persistence
+   methods on report builders. See [aggregate reports](AGGREGATES.md) for schema and before/after examples.
 
 ## Enums, dates, and defaults
 

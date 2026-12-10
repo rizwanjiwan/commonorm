@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace rizwanjiwan\commonorm\Generation;
 
+use Doctrine\DBAL\Types\Types;
 use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use rizwanjiwan\commonorm\Configuration;
@@ -12,6 +13,7 @@ use rizwanjiwan\commonorm\Mapping\Field;
 use rizwanjiwan\commonorm\Mapping\MappingReader;
 use rizwanjiwan\commonorm\Mapping\Model;
 use rizwanjiwan\commonorm\PrimaryKeyLookup;
+use rizwanjiwan\commonorm\Types\TinyIntType;
 
 /** Deterministic generation of explicit typed methods; editable concrete classes are created once. */
 class Generator
@@ -48,6 +50,7 @@ class Generator
             $generated[$root.'/entities/base/'.$name.'Base.php'] = $this->entity($model);
             $generated[$root.'/query/base/'.$name.'QueryBase.php'] = $this->query($model);
             $generated[$root.'/query/child/'.$name.'ChildQuery.php'] = $this->childQuery($model);
+            $generated[$root.'/query/aggregate/'.$name.'AggregateQuery.php'] = $this->aggregateQuery($model);
             $generated[$root.'/repositories/base/'.$name.'RepositoryBase.php'] = $this->repository($model);
             foreach (['entities' => $name, 'query' => $name.'Query', 'repositories' => $name.'Repository'] as $directory => $class) {
                 $editable[$root.'/'.$directory.'/'.$class.'.php'] = $this->header($namespace.'\\'.$directory, false)
@@ -185,6 +188,14 @@ class Generator
             .'class '.$name.'QueryBase extends \\rizwanjiwan\\commonorm\\Query\\Query'."\n{\n"
             .'    /** Declare the concrete mapped entity.'."\n     * @return class-string<\\".$model->class."> Entity class.\n     */\n"
             .'    protected static function modelClass(): string'."\n    {\n        return \\".$model->class."::class;\n    }\n";
+        $aggregate = '\\'.$namespace.'\\query\\aggregate\\'.$name.'AggregateQuery';
+        $code .= '    /** Start a scalar report from an independent snapshot of these complete filters.'."\n"
+            .'     * Apply entity filters before aggregate(); report grouping, ordering, and limits belong to the returned builder.'."\n"
+            .'     * @return '.$aggregate.' Typed report builder; the source query stays unchanged.'."\n"
+            .'     * @throws \\LogicException If scopes, joins, selections, or query shape are unsupported.'."\n"
+            .'     * @throws \\Exception If mapped metadata cannot be loaded.'."\n"
+            .'     */'."\n"
+            .'    public function aggregate(): '.$aggregate."\n    {\n        return new ".$aggregate."(\$this->entityManager, \$this->aggregateBuilder());\n    }\n";
         foreach ($model->fields as $field) { $code .= $this->queryField($field, '$this->rootAlias.'.var_export('.'.$field->name, true)); }
         foreach ($model->associations as $association) {
             $target = $this->targetField($association);
@@ -227,6 +238,117 @@ class Generator
             }
         }
         return $code."}\n";
+    }
+
+    /** Generate explicit grouping, aggregate, HAVING, and ordering methods for one model.
+     * Field types determine supported operations and output contracts. Generated reports remain
+     * separate from entity queries so reads cannot unexpectedly return rows in place of entities.
+     * @param Model $model Mapped model whose root scalar fields are available to reports.
+     * @return string Complete owned aggregate-query source.
+     * @throws InvalidArgumentException If a relationship target or a generated method name is ambiguous.
+     */
+    private function aggregateQuery(Model $model): string
+    {
+        $namespace = $this->configuration->namespace;
+        $code = $this->header($namespace.'\\query\\aggregate')
+            .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n\n"
+            .'/** Named scalar reports for '.$model->shortName().'; obtain through its concrete query aggregate() method. */'."\n"
+            .'class '.$model->shortName().'AggregateQuery extends \\rizwanjiwan\\commonorm\\Query\\AggregateQuery'."\n{\n"
+            .'    /** Order completed groups by SQL row count.'."\n"
+            .'     * @param SortDirection $direction Closed project sort direction.'."\n"
+            .'     * @return static This report query.'."\n     */\n"
+            .'    public function orderByCountRows(SortDirection $direction = SortDirection::ASC): static'."\n    {\n"
+            .'        $this->orderValue(self::ROW_COUNT_EXPRESSION, $direction->value);'."\n        return \$this;\n    }\n";
+        foreach ($model->fields as $field) {
+            $code .= $this->aggregateField($field, 'e.'.$field->name, 'e.'.$field->name);
+        }
+        foreach ($model->associations as $association) {
+            $target = $this->targetField($association);
+            $field = new Field($association->scalarName, $association->column, $target->type, $association->nullable,
+                options: $target->options);
+            $code .= $this->aggregateField($field, 'IDENTITY(e.'.$association->name.')', 'e.'.$association->name);
+        }
+        // Inspect only methods actually emitted for these types. Reserving unsupported operations
+        // would reject valid schemas, such as a text amount beside a separate sumAmount column.
+        preg_match_all('/public function ([A-Za-z_][A-Za-z0-9_]*)\(/', $code, $matches);
+        $methods = ['countrows', 'havingcountrows'];
+        foreach ($matches[1] as $method) {
+            $name = strtolower($method);
+            if (in_array($name, $methods, true)) { throw new InvalidArgumentException('Aggregate query method collision in '.$model->class.'.'.$method.'.'); }
+            $methods[] = $name;
+        }
+        return $code."}\n";
+    }
+
+    /** Render typed scalar report operations using only generated DQL expressions.
+     * Exact SUM/AVG outputs use decimal strings; floating input retains its floating-point contract.
+     * GROUP/MIN/MAX retain mapped conversions, including enum ordinals and immutable dates.
+     * JSON/array values supply a non-null count only; portable grouping and ordering are not generated.
+     * @param Field $field Mapped scalar or owning foreign-key field.
+     * @param string $expression Scalar SELECT expression for this field.
+     * @param string $groupExpression Mapped GROUP BY path, which differs for association identifiers.
+     * @return string Complete methods for this field.
+     */
+    private function aggregateField(Field $field, string $expression, string $groupExpression): string
+    {
+        $method = ucfirst($field->name);
+        $path = var_export($expression, true);
+        $group = var_export($groupExpression, true);
+        $type = var_export($field->type, true);
+        $php = var_export(ltrim($field->phpType(), '\\'), true);
+        $nullable = $field->nullable ? 'true' : 'false';
+        $comparable = $field->phpType() !== 'array';
+        $numeric = $field->labels() === [] && in_array($field->type, [Types::INTEGER, Types::SMALLINT, TinyIntType::NAME,
+            Types::BIGINT, Types::DECIMAL, Types::FLOAT, Types::SMALLFLOAT], true);
+        $floating = in_array($field->type, [Types::FLOAT, Types::SMALLFLOAT], true);
+        $code = '';
+        if ($comparable) {
+            $code .= '    /** Select and group '.$field->column.'; NULL remains its own group when mapped nullable.'."\n"
+                .'     * @param string $alias DTO parameter for this grouping key.'."\n"
+                .'     * @return static This report query.'."\n"
+                .'     * @throws \\InvalidArgumentException If the alias or field is already selected.'."\n     */\n"
+                .'    public function groupBy'.$method.'(string $alias = '.var_export($field->name, true).'): static'."\n    {\n"
+                .'        $this->groupField(new \\rizwanjiwan\\commonorm\\Query\\AggregateSelection('.$path.', $alias, '.$type.', '.$php.', '.$nullable.', false), '.$group.');'."\n        return \$this;\n    }\n"
+                .'    /** Order by grouped '.$field->column.'; findAs() rejects ungrouped field ordering.'."\n"
+                .'     * @param SortDirection $direction Closed sort direction.'."\n".'     * @return static This report query.'."\n     */\n"
+                .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n"
+                .'        $this->orderValue('.$path.', $direction->value, '.$group.');'."\n        return \$this;\n    }\n";
+        }
+        foreach (['sum' => 'SUM', 'avg' => 'AVG', 'min' => 'MIN', 'max' => 'MAX', 'count' => 'COUNT', 'countDistinct' => 'COUNT'] as $prefix => $function) {
+            $supported = match ($prefix) {
+                'sum', 'avg' => $numeric,
+                'min', 'max', 'countDistinct' => $comparable,
+                default => true,
+            };
+            if ($supported) {
+                $count = $function === 'COUNT';
+                $arithmetic = $prefix === 'sum' || $prefix === 'avg';
+                $resultType = $count ? Types::INTEGER : ($arithmetic ? ($floating ? Types::FLOAT : Types::DECIMAL) : $field->type);
+                $resultPhp = $count ? 'int' : ($arithmetic ? ($floating ? 'float' : 'string') : ltrim($field->phpType(), '\\'));
+                $input = $resultPhp === 'DateTimeImmutable' ? '\\DateTimeImmutable' : $resultPhp;
+                $resultTypeCode = var_export($resultType, true);
+                $aggregate = var_export($function.'('.($prefix === 'countDistinct' ? 'DISTINCT ' : '').$expression.')', true);
+                $description = $function.' of '.$field->column.'; '.($count ? 'ignores NULL inputs and returns zero for empty input.'
+                    : 'ungrouped empty input returns NULL; output is '.$resultPhp.'.');
+                $code .= '    /** Select '.$description."\n"
+                    .'     * @param string $alias Matching DTO constructor parameter.'."\n".'     * @return static This report query.'."\n"
+                    .'     * @throws \\InvalidArgumentException If the alias is invalid or duplicated.'."\n     */\n"
+                    .'    public function '.$prefix.$method.'(string $alias): static'."\n    {\n"
+                    .'        $this->selectValue(new \\rizwanjiwan\\commonorm\\Query\\AggregateSelection('.$aggregate.', $alias, '.$resultTypeCode.', '.var_export($resultPhp, true).', '
+                    .($count ? 'false, false' : $nullable.', true').'));'."\n        return \$this;\n    }\n"
+                    .'    /** Filter completed groups by '.$description."\n"
+                    .'     * @param '.$input.'|null $value Typed aggregate threshold or NULL.'."\n"
+                    .'     * @param Comparison $comparison Equality, ordering, or null comparison.'."\n".'     * @return static This report query.'."\n"
+                    .'     * @throws \\InvalidArgumentException If the comparison/value combination is invalid.'."\n     */\n"
+                    .'    public function having'.ucfirst($prefix).$method.'('.$input.'|null $value, Comparison $comparison = Comparison::EQUAL): static'."\n    {\n"
+                    .'        $this->havingValue('.$aggregate.', $value, $comparison, '.$resultTypeCode.');'."\n        return \$this;\n    }\n"
+                    .'    /** Order groups by '.$description."\n"
+                    .'     * @param SortDirection $direction Closed sort direction.'."\n".'     * @return static This report query.'."\n     */\n"
+                    .'    public function orderBy'.ucfirst($prefix).$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n"
+                    .'        $this->orderValue('.$aggregate.', $direction->value);'."\n        return \$this;\n    }\n";
+            }
+        }
+        return $code;
     }
 
     /** Generate related-only operations on a subtype of the application's concrete entity query.

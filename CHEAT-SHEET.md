@@ -61,6 +61,7 @@ missing or stale. Neither command creates database tables; use section 2 next.
 | `schema/*.dcm.xml` | Edit fields, relationships, and physical schema definitions here. |
 | `src/Database/entities/base/UserBase.php` | Generated properties, getters, setters, and constants; rebuilt by `build`. |
 | `src/Database/query/base/UserQueryBase.php` | Generated typed filters and ordering methods; rebuilt by `build`. |
+| `src/Database/query/aggregate/UserAggregateQuery.php` | Generated aggregate reports; rebuilt by `build`. |
 | `src/Database/repositories/base/UserRepositoryBase.php` | Generated persistence/query entry points; rebuilt by `build`. |
 | `src/Database/entities/User.php` | Created once; add application behavior here. |
 | `src/Database/query/UserQuery.php` | Created once; add application searches here. |
@@ -267,6 +268,29 @@ composite-ID components explicitly reject deferred persistence; use their
 existing immediate `save()` path and reload before managed updates. Complete
 explicit composite IDs can be deferred. See [the bounded import example and
 failure rules](docs/QUERIES.md#deferred-persistence-and-bounded-imports).
+
+### 1.8 Calculate a typed aggregate report
+
+For the [payment/customer schema and DTO](docs/AGGREGATES.md), reuse entity filters and execute
+only the requested grouping keys and aggregate values:
+
+```php
+$rows = PaymentQuery::create($manager)
+    ->filterByTenantId($tenantId)
+    ->filterByIsPaid(true)
+    ->aggregate()
+    ->groupByCustomerId()
+    ->sumAmountCents('totalPaidCents')
+    ->countRows('paymentCount')
+    ->havingSumAmountCents('100000', Comparison::GREATER_EQUAL)
+    ->orderBySumAmountCents(SortDirection::DESC)
+    ->findAs(CustomerPaymentSummary::class);
+```
+
+Aliases match typed DTO constructor parameters. Exact-input SUM/AVG values are strings;
+ungrouped empty input and nullable fields can produce NULL. One SELECT returns the group list
+without entity hydration. Apply filters before `aggregate()`. See the guide for type contracts,
+source snapshots, safe to-one joins, generated-file rebuilding, and database precision limits.
 
 ## 2. Build and run migrations
 

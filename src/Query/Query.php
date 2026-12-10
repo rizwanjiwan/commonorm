@@ -85,6 +85,18 @@ abstract class Query
         return new static($entityManager);
     }
 
+    /** Snapshot complete entity predicates for a generated aggregate builder without sharing bindings.
+     * AggregateQuery validates selections, grouping, and joins, then replaces entity ordering and bounds.
+     * @return QueryBuilder Independent builder on the same manager and connection.
+     * @throws LogicException If scopes are unfinished, this is a child, or collection pagination is enabled.
+     */
+    protected function aggregateBuilder(): QueryBuilder
+    {
+        $copy = clone $this;
+        if ($copy->joinsCollection) { throw new LogicException('Aggregate input cannot use collection pagination or multiplying joins.'); }
+        return $copy->query;
+    }
+
     /** Copy bindings and named groups as well as the Doctrine builder.
      * Custom expression trees are captured as strings when appended, so their mutable child objects
      * cannot be shared by this query and its clone. Immutable date binding values can remain shared.

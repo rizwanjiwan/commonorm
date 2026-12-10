@@ -70,6 +70,7 @@ vendor/bin/commonorm build --check
 | `entities/User.php` | Created once; application/domain behavior |
 | `query/base/UserQueryBase.php` | Generated named filters, ordering, relationship joins |
 | `query/child/UserChildQuery.php` | Generated related-record scope extending the concrete query; adds mode selection and `end()` |
+| `query/aggregate/UserAggregateQuery.php` | Generated scalar grouping, aggregate, HAVING, and report-ordering methods |
 | `query/UserQuery.php` | Created once; application searches composed from base methods |
 | `repositories/base/UserRepositoryBase.php` | Generated concrete query entry point and supported key handling |
 | `repositories/UserRepository.php` | Created once; application persistence operations |
@@ -122,6 +123,15 @@ Queries build Doctrine expressions as methods are chained. Available comparisons
 Chained filters combine with AND. Concrete query methods can combine generated filters in protected named OR groups, expressing searches such as `active AND (name matches OR email matches)`. Named groups are replaceable and cannot be opened inside each other. For compound predicates such as `(A AND B) OR (C AND D)`, use Doctrine's expression builder with protected `bindValue()` and `appendCondition()`. These conditions and their bindings participate in normal chaining, replacement, and cloning. Specialized single comparisons can use protected `addFilter()`. Native SQL belongs in a concrete repository using its existing manager connection; there is no `whereSql()` API. Direct builder WHERE changes can be discarded by later generated filters.
 
 Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composition, all comparisons, custom DQL/SQL, joins, ordering, result methods, pagination, limits, and cloning.
+
+For reports, apply entity filters before `aggregate()`, then use generated methods such as
+`groupByCustomerId()`, `sumAmountCents('totalPaidCents')`, and `havingSumAmountCents()`.
+`findAs(CustomerPaymentSummary::class)` executes one narrow scalar SELECT and returns typed
+application report objects without loading entities. Exact-input SUM/AVG results are numeric
+strings; empty-input and nullable-column results require nullable DTO parameters. See the
+[aggregate guide](docs/AGGREGATES.md) for the example schema, handwritten CommonORM example,
+result types, supported joins, and MySQL/SQLite precision limits. Rebuild generated bases and
+`query/aggregate/` after upgrading; concrete classes are preserved.
 
 For large CSV reports, the [bounded export guide](docs/QUERIES.md#bounded-csv-exports)
 and its [tested application example](docs/examples/export-report-rows.php) show

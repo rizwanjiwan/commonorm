@@ -825,6 +825,17 @@ Like `findOne()`, `exists()` applies its own one-row limit even when the source 
 
 This count support does not change composite-root collection pagination. Its limited entity-loading path still requires a single-column root identifier, as described below.
 
+## Aggregate reports
+
+Apply existing entity filters before `aggregate()`. The generated report builder has explicit
+grouping, SUM/AVG/MIN/MAX/count, HAVING, and ordering methods. `findAs()` returns application-owned
+typed report objects from one scalar SELECT, without loading entities or changing the source
+query. Source bounds do not restrict aggregate input; report bounds restrict completed groups.
+
+See [aggregate reports](AGGREGATES.md) for a payment/customer schema, a handwritten CommonORM
+example, the generated API, typed DTO construction, empty/null behavior, join restrictions, and
+database precision limits. Existing entity `count()` and pagination semantics remain unchanged.
+
 ## Pagination, limits, and clones
 
 ```php

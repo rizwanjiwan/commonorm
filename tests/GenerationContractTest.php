@@ -11,6 +11,39 @@ use rizwanjiwan\commonorm\Types\TypeRegistry;
 /** Exercises failure boundaries that protect handwritten source and stored enum definitions. */
 class GenerationContractTest extends PackageTestCase
 {
+    /** An application-owned aggregate destination must stop the build before any generated replacement.
+     * @return void
+     * @throws \Exception If independent fixture import or setup fails.
+     */
+    public function testUnownedAggregateQueryStopsBuildBeforeWrites(): void
+    {
+        (new PropelImporter($this->configuration))->import(__DIR__.'/Fixtures/propel/reference.schema.xml', $this->configuration);
+        $directory = $this->configuration->sourceDirectory.'/query/aggregate';
+        mkdir($directory, 0775, true);
+        $path = $directory.'/UserAggregateQuery.php';
+        file_put_contents($path, '<?php /* application report */');
+        try { (new Generator($this->configuration))->build(); self::fail('An unowned aggregate destination must be preserved.'); }
+        catch (\RuntimeException $exception) { self::assertStringContainsString('unowned', $exception->getMessage()); }
+        self::assertSame('<?php /* application report */', file_get_contents($path));
+        self::assertDirectoryDoesNotExist($this->configuration->sourceDirectory.'/entities');
+    }
+
+    /** A numeric rows column would overwrite inherited countRows(); rejection must precede writes.
+     * @return void
+     * @throws \Exception If independent mapping setup fails.
+     */
+    public function testAggregateMethodCollisionStopsBuildBeforeWrites(): void
+    {
+        mkdir($this->configuration->mappingDirectory, 0775, true);
+        $template = file_get_contents(__DIR__.'/Fixtures/references/entity.xml.tpl');
+        $xml = str_replace(['NAMESPACE', 'MODEL', 'TABLE', 'CONTENT'], [$this->configuration->namespace, 'Report', 'report',
+            '<id name="id" type="integer"/><field name="rows" type="integer"/>'], $template);
+        file_put_contents($this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->generated('entities\\Report')).'.dcm.xml', $xml);
+        try { (new Generator($this->configuration))->build(); self::fail('Conflicting aggregate methods must not be emitted.'); }
+        catch (\InvalidArgumentException $exception) { self::assertStringContainsString('Aggregate query method collision', $exception->getMessage()); }
+        self::assertDirectoryDoesNotExist($this->configuration->sourceDirectory);
+    }
+
     /** Ambiguous relationship suffixes must not collide with another child model's short name.
      * @return void
      * @throws \Exception If independent mapping setup fails.
