@@ -909,7 +909,18 @@ $posts = PostQuery::create($manager)
 
 `filterByUser($user)` uses the model's identifier; a non-null model with no identifier is rejected. `filterByUserId($id)` filters the same relationship through its scalar identifier. `filterByUser(null)` performs a null relationship check. Neither form supplies application authorization or proves that an arbitrary identifier exists.
 
-`joinUser()` adds a LEFT JOIN. `joinUser(true)` also selects the related entity so accessing it need not cause one additional read per result. Joining alone does not filter to a particular user and does not generate an inner join. Repeated calls reuse that generated join. The generator supports the owning single-column associations described in the schema guide. It does not generate inverse collections or a general join-traversal `useUserQuery()` for this owning side. For related-record existence in the inverse direction, it supplies `UserQuery::usePostQuery()` as described below.
+`joinUser()` creates a LEFT JOIN when no join exists. `joinUser(true)` also selects the related
+entity so accessing it need not cause one additional read per result. Use the generated project
+`JoinType` enum for an explicit type, such as `joinUser(fetch: true, type: JoinType::INNER)`.
+Repeated calls reuse compatible joins and select fetched targets once. An omitted type retains
+an existing join's type. Conflicting explicit types or aliases fail before changing that join.
+
+For typed target filters and nested traversal, use `useUserQuery()`, select `asExists()`,
+`asNotExists()`, `asInnerJoin()`, or `asLeftJoin()` before adding filters, and close with `end()`.
+Join modes optionally take `fetch: true`. The target scope inherits the concrete UserQuery and
+its generated methods; execute the retained Post query. See [relationship scopes](RELATIONSHIPS.md)
+for owner/team examples, conditional ON predicates, aliases, fetch ancestry, and upgrade names.
+Inverse collections remain unsupported. For inverse existence, use `UserQuery::usePostQuery()`.
 
 ### Joins that multiply root rows
 
@@ -932,8 +943,9 @@ Use a child scope when the question is whether a matching related row exists. Fo
 `Communication` has a mapped owning `file` association, generation adds
 `FileQuery::useCommunicationQuery()`. `File` needs no inverse communication collection.
 This scope filters files by their communications. For the owning-side communication-to-file
-relationship, use the generated `filterByFile()`, `filterByFileId()`, or `joinFile()` methods;
-these EXISTS scopes do not supply a general owning-side `useFileQuery()` traversal API.
+relationship, use `filterByFile()`, `filterByFileId()`, `joinFile()`, or the owning
+`useFileQuery()` scope. Owning scopes provide both existence and join modes; the inverse child
+scopes described here retain their existence-only capability.
 
 ```php
 $files = FileQuery::create($manager)->filterByTenantId($authorizedTenantId);

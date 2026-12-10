@@ -78,6 +78,22 @@ Generated model properties are explicitly declared and typed. The concrete entit
     reject ordering, limits, fetch selections, and terminal execution. See
     [related predicates](QUERIES.md#related-record-exists-and-not-exists).
 
+20. Follow mapped owning roles through `useOwnerQuery()` and choose `asExists()`, `asNotExists()`,
+    `asInnerJoin(fetch: true)`, or `asLeftJoin(fetch: true)` before filters. The scope inherits the
+    concrete target query and closes with `end(): void`; execute the retained root. Nested fetches
+    require fetching their ancestors. Use EXISTS for qualification without loading targets.
+    Joins retain their explicit row semantics and must not replace child existence predicates
+    with row-multiplying joins. Inverse child subtypes keep their existence-only modes.
+21. Use the project's generated `JoinType` enum with direct join shorthand. Omitted types retain
+    existing joins or default to LEFT on creation. Conflicting explicit types/aliases fail. For
+    additional ON predicates, choose `asJoinCondition()` on a nonfetching owning join before
+    filters, outside parent WHERE groups. Never fetch that conditional alias as a mapped relation.
+    ON bindings outlive replaceable WHERE predicates. See [relationship scopes](RELATIONSHIPS.md).
+22. Rebuild `query/related/`, bases, child scopes, and generated enums together. Owning method names
+    use relationship roles; ambiguous inverse names add `Via<Association>`. Review concrete method
+    collisions and callers rather than adding compatibility aliases. Generated scoped operations
+    stay off ordinary queries. Keep constructors fresh and custom DQL methods alias-aware.
+
 ## Aggregate reports
 
 1. Apply generated/concrete entity filters before `aggregate()`. Use generated named grouping,

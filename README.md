@@ -70,11 +70,12 @@ vendor/bin/commonorm build --check
 | `entities/User.php` | Created once; application/domain behavior |
 | `query/base/UserQueryBase.php` | Generated named filters, ordering, relationship joins |
 | `query/child/UserChildQuery.php` | Generated related-record scope extending the concrete query; adds mode selection and `end()` |
+| `query/related/UserRelatedQuery.php` | Generated owning scope with EXISTS/NOT EXISTS/INNER/LEFT modes and `end()` |
 | `query/aggregate/UserAggregateQuery.php` | Generated scalar grouping, aggregate, HAVING, and report-ordering methods |
 | `query/UserQuery.php` | Created once; application searches composed from base methods |
 | `repositories/base/UserRepositoryBase.php` | Generated concrete query entry point and supported key handling |
 | `repositories/UserRepository.php` | Created once; application persistence operations |
-| `Comparison.php`, `SortDirection.php` | Generated project enums |
+| `Comparison.php`, `SortDirection.php`, `JoinType.php` | Generated project enums |
 | `types/TypeRegistry.php` | Generated schema-owned enum registrations |
 | `EntityManagerFactoryBase.php` | Generated bootstrap base extending the shared package implementation |
 | `EntityManagerFactory.php` | Created once; application bootstrap customization |
@@ -146,6 +147,13 @@ absence. All child filters apply to one row, and matching children do not duplic
 require inverse collections. The generated child subtype extends the concrete application query;
 related-only methods stay off ordinary queries. See [related predicates](docs/QUERIES.md#related-record-exists-and-not-exists)
 for typed return values, alias-aware custom methods, OR groups, and regeneration requirements.
+
+Owning relationships use the same scope pattern: `$tasks->useOwnerQuery()->asExists()`
+filters by a matching owner, while `asInnerJoin(fetch: true)` also loads it for display.
+Use `asLeftJoin(fetch: true)` to retain roots with missing related rows. These scopes can
+nest through paths such as owner/team, inherit concrete target query methods, and close
+with `end(): void`. Choose owning modes before filters. See [relationship scopes](docs/RELATIONSHIPS.md)
+for examples, aliases, ON conditions, fetch rules, and upgrade naming requirements.
 
 Repository instances come from Doctrine's existing repository cache. `EntityInterface` requires static `getRepository()`; generated entities supply a concrete repository return type. Entities do not carry a manager and have no instance `save()` or `delete()`. Query `delete()` removes matching entities through Doctrine and flushes once, returning the selected model count. Repository and query flushes also flush other pending changes in that manager's unit of work, following normal Doctrine behavior.
 

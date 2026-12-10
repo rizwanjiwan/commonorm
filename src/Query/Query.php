@@ -18,12 +18,15 @@ use Doctrine\ORM\Query\Expr\Join;
 use Doctrine\ORM\Query\Expr\OrderBy;
 use Doctrine\ORM\Query\Expr\Orx;
 use Doctrine\ORM\Query\Parameter;
+use Doctrine\ORM\Query\Lexer;
+use Doctrine\ORM\Query\TokenType;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\ORM\Tools\Pagination\OffsetPaginator;
 use Doctrine\ORM\Tools\Pagination\Window;
 use InvalidArgumentException;
 use LogicException;
 use rizwanjiwan\commonorm\Comparison;
+use rizwanjiwan\commonorm\JoinType;
 use rizwanjiwan\commonorm\Runtime\Scope;
 
 /** Incremental, parameter-bound query shared by explicit generated filter methods.
@@ -57,6 +60,8 @@ abstract class Query
     private array $groups = [];
     /** @var array<string, list<string>> Parameters owned by each named group. */
     private array $groupParameters = [];
+    /** @var array<string, true> ON/ORDER BY bindings independent of replaceable WHERE groups. */
+    private array $persistentParameters = [];
     private ?string $activeGroup = null;
 
     /** Create the underlying Doctrine query immediately.
@@ -86,7 +91,8 @@ abstract class Query
     }
 
     /** Snapshot complete entity predicates for a generated aggregate builder without sharing bindings.
-     * AggregateQuery validates selections, grouping, and joins, then replaces entity ordering and bounds.
+     * Ordering-only bindings are removed with ordering on this snapshot. AggregateQuery validates
+     * selections, grouping, and joins, then replaces the entity bounds.
      * @return QueryBuilder Independent builder on the same manager and connection.
      * @throws LogicException If scopes are unfinished, this is a child, or collection pagination is enabled.
      */
@@ -94,6 +100,7 @@ abstract class Query
     {
         $copy = clone $this;
         if ($copy->joinsCollection) { throw new LogicException('Aggregate input cannot use collection pagination or multiplying joins.'); }
+        $copy->removeOrdering();
         return $copy->query;
     }
 
@@ -324,7 +331,8 @@ abstract class Query
      * Like findOne(), this replaces any limit (including zero) with one and retains the offset.
      * Collection pagination offsets count distinct root identifiers; ordinary reads retain their
      * SQL-row offset policy. Ordering is omitted only on the clone because it cannot change whether
-     * a row remains after that offset. Filters, joins, bindings, and the source query stay intact.
+     * a row remains after that offset. Filter/join bindings and the source query stay intact;
+     * bindings used only by dropped ordering are removed on the execution clone.
      * @return bool Whether at least one matching row remains after the retained offset.
      * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If metadata loading, parameter conversion, or query execution fails.
@@ -339,7 +347,8 @@ abstract class Query
         }
         // Selecting keys rather than a constant preserves DISTINCT offsets, including composite
         // and derived identifiers. Replacing all fetch selections also prevents related hydration.
-        $copy->query->select(...$fields)->setMaxResults(1)->resetDQLPart('orderBy');
+        $copy->query->select(...$fields)->setMaxResults(1);
+        $copy->removeOrdering();
         if ($copy->joinsCollection) { $copy->query->distinct(); }
         return $copy->query->getQuery()->getScalarResult() !== [];
     }
@@ -347,7 +356,8 @@ abstract class Query
     /** Count matching root identities in the database independently of ordering, offset, or limit.
      * Doctrine's output walker counts complete scalar and owning-association composite identifiers
      * without loading models or transferring identifier lists to PHP. Filters, joins, typed bindings,
-     * and completed named groups remain on the execution clone. Custom GROUP BY/HAVING queries use
+     * and completed named groups remain on the execution clone. Ordering-only bindings are removed
+     * with ordering; bindings still used by predicates are retained. Custom GROUP BY/HAVING queries use
      * Doctrine's grouped-result count. Composite-root collection entity pagination remains unsupported.
      * @return int Distinct matching root count, or result-group count for a grouped query.
      * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
@@ -356,7 +366,8 @@ abstract class Query
     public function count(): int
     {
         $copy = clone $this;
-        $copy->query->setFirstResult(0)->setMaxResults(null)->resetDQLPart('orderBy');
+        $copy->query->setFirstResult(0)->setMaxResults(null);
+        $copy->removeOrdering();
         return (new OffsetPaginator($this->joinsCollection))->getTotalCount($copy->query);
     }
 
@@ -596,11 +607,13 @@ abstract class Query
      * conditions cannot be silently discarded or left pointing at its former root alias.
      * @param Query<object> $child New generated child subtype, extending its concrete entity query.
      * @param string $association Mapped owning child association that points to this model.
-     * @param string $parentIdentifier Generated DQL expression for this parent's complete single identifier.
+     * @param string $parentIdentifier Generated parent identifier for inverse scopes; empty for owning scopes.
+     * @param bool $owning Whether traversal follows an association mapped on this parent.
+     * @param string|null $alias Optional owning join alias, never caller SQL.
      * @return void
      * @throws LogicException If a child is already open or the supplied child is not a fresh query.
      */
-    protected function beginChildQuery(Query $child, string $association, string $parentIdentifier): void
+    protected function beginChildQuery(Query $child, string $association, string $parentIdentifier, bool $owning = false, ?string $alias = null): void
     {
         $this->assertMutable();
         if ($child->entityManager !== $this->entityManager || $child->relatedContext !== null
@@ -614,20 +627,361 @@ abstract class Query
         $child->parameterPrefix = $child->rootAlias.'_';
         $child->query->select($child->rootAlias)->resetDQLPart('from');
         $child->query->from($child::modelClass(), $child->rootAlias);
-        $child->relatedContext = new RelatedQueryContext($this, $association, $parentIdentifier);
+        $child->relatedContext = new RelatedQueryContext($this, $association, $parentIdentifier, $owning, $child->rootAlias, $alias);
         $this->openChildQuery = $child;
     }
 
-    /** Select the predicate mode without executing SQL or finishing the child scope.
-     * @param bool $negated True for NOT EXISTS, false for EXISTS; the last selection wins.
+    /** Join one generated owning relationship, retaining stable role aliases and existing join types.
+     * @param string $association Mapped owning to-one property supplied by the generator.
+     * @param bool $fetch Whether to hydrate the related entity as well as joining it.
+     * @param \BackedEnum|null $type Explicit package/project join type, or NULL to reuse/default to LEFT.
+     * @param string|null $alias Developer-owned DQL alias, or NULL for the generated role alias.
      * @return void
-     * @throws LogicException If this is not an open child scope or it has an unfinished child.
+     * @throws LogicException If scope state, aliases, join type, or fetch ancestry is unsupported.
+     * @throws \Exception If association metadata cannot be loaded.
      */
-    protected function setChildQueryMode(bool $negated): void
+    protected function joinAssociation(string $association, bool $fetch, ?\BackedEnum $type = null, ?string $alias = null): void
     {
         $this->assertMutable();
-        if ($this->relatedContext === null) { throw new LogicException('Existence modes require a child opened by use...Query().'); }
-        $this->relatedContext->negated = $negated;
+        $alias ??= $this->associationAlias($association);
+        $existing = $this->findAssociationJoin($alias);
+        $joinType = $type === null ? ($existing === null ? JoinType::LEFT : JoinType::from($existing->getJoinType())) : JoinType::from($type->value);
+        $this->validateAssociationJoin($association, $alias, $joinType, $fetch);
+        if ($this->relatedContext?->joinCondition) { throw new LogicException('ON-condition scopes cannot add nested joins.'); }
+        if ($fetch && $this->relatedContext?->owning && $this->relatedContext->mode?->isJoin() && !$this->relatedContext->fetch) {
+            throw new LogicException('Nested fetching requires every parent scope to select a fetching join mode.');
+        }
+        $this->mergeAssociationJoin($this->query, new Join($joinType->value, $this->rootAlias.'.'.$association, $alias));
+        if ($fetch) { $this->selectJoinedAlias($this->query, $alias); }
+    }
+
+    /** Put this owning join scope's local filters in its ON condition rather than WHERE.
+     * Conditional joins remain nonfetching so a real relationship cannot be hydrated as absent.
+     * @return void
+     * @throws LogicException If mode, timing, fetching, eager mapping, or parent group state is incompatible.
+     * @throws \Exception If the mapped association metadata cannot be resolved.
+     */
+    protected function setJoinConditionMode(): void
+    {
+        $this->assertMutable();
+        $context = $this->relatedContext;
+        if ($context === null || !$context->owning || !$context->mode?->isJoin() || $context->fetch) {
+            throw new LogicException('asJoinCondition() requires a nonfetching owning join mode.');
+        }
+        $this->assertFreshRelationMode();
+        if ($context->parent->activeGroup !== null || $context->parent->isAliasSelected($this->rootAlias)) {
+            throw new LogicException('ON conditions cannot belong to a parent WHERE group or a fetched relationship.');
+        }
+        $mapping = $this->entityManager->getClassMetadata($context->parent::modelClass())->getAssociationMapping($context->association);
+        if ($mapping->fetch === ClassMetadata::FETCH_EAGER) { throw new LogicException('EAGER associations cannot have additional ON conditions.'); }
+        $context->joinCondition = true;
+    }
+
+    /** Require mode selection before owning filters, groups, joins, or ordering assign aliases meaning.
+     * @return void
+     * @throws LogicException If the owning scope has already accumulated query work.
+     */
+    private function assertFreshRelationMode(): void
+    {
+        if ($this->conditions !== [] || $this->groups !== [] || $this->query->getParameters()->count() !== 0
+            || $this->query->getDQL() !== 'SELECT '.$this->rootAlias.' FROM '.static::modelClass().' '.$this->rootAlias
+            || $this->query->getMaxResults() !== null || $this->query->getFirstResult() !== 0 || $this->query->getHints() !== []) {
+            throw new LogicException('Select the owning relationship mode and condition placement before adding filters, groups, joins, or ordering.');
+        }
+    }
+
+    /** Derive a readable role alias that also distinguishes nested paths and self-relations.
+     * @param string $association Generated mapped association name.
+     * @return string Alias stable across reopening the same relationship scope.
+     */
+    private function associationAlias(string $association): string
+    {
+        return ($this->rootAlias === 'e' ? '' : $this->rootAlias.'_').'related_'.$association;
+    }
+
+    /** Find a staged or attached join, including joins on ancestors while a scope is reopened.
+     * @param string $alias Exact developer-owned/generated alias being resolved.
+     * @return Join|null Existing definition, or NULL if this alias has no join.
+     */
+    private function findAssociationJoin(string $alias): ?Join
+    {
+        $found = null;
+        foreach ($this->query->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) {
+                if (strtolower($join->getAlias()) === strtolower($alias)) { $found = $join; }
+            }
+        }
+        return $found ?? $this->relatedContext?->parent->findAssociationJoin($alias);
+    }
+
+    /** Check an alias against captured subqueries without confusing a joined scope's staged root.
+     * @param string $alias Proposed root-level or nested join alias.
+     * @return bool Whether an EXISTS scope has reserved this alias anywhere in the query tree.
+     */
+    private function isReservedChildAlias(string $alias): bool
+    {
+        return isset($this->childAliases[strtolower($alias)]) || ($this->relatedContext?->parent->isReservedChildAlias($alias) ?? false);
+    }
+
+    /** Determine whether a join alias is already selected, including on an outer staged builder.
+     * @param string $alias Mapped association alias whose fetch policy is being checked.
+     * @return bool Whether this alias will hydrate a complete entity.
+     */
+    private function isAliasSelected(string $alias): bool
+    {
+        $selected = false;
+        foreach ($this->query->getDQLPart('select') as $selection) {
+            if (in_array($alias, $selection->getParts(), true)) { $selected = true; }
+        }
+        return $selected || ($this->relatedContext?->parent->isAliasSelected($alias) ?? false);
+    }
+
+    /** Validate a mapped to-one path before any join definition or fetch selection is changed.
+     * @param string $association Generated owning property on the current model.
+     * @param string $alias Proposed association alias, distinct from roots and captured subqueries.
+     * @param JoinType $type Explicit INNER/LEFT choice to compare with any existing definition.
+     * @param bool $fetch Whether the caller requests complete related-object hydration.
+     * @return void
+     * @throws LogicException If aliases, relationship cardinality, join types, or conditional fetching conflict.
+     * @throws \Exception If association metadata cannot be loaded.
+     */
+    private function validateAssociationJoin(string $association, string $alias, JoinType $type, bool $fetch): void
+    {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $alias) !== 1 || $this->isReservedChildAlias($alias)) {
+            throw new LogicException('A join alias must be a valid, unreserved DQL identifier.');
+        }
+        $scope = $this;
+        while ($scope !== null) {
+            foreach ($scope->query->getRootAliases() as $root) {
+                if (strtolower($root) === strtolower($alias)) { throw new LogicException('A join alias cannot shadow a query root.'); }
+            }
+            $scope = $scope->relatedContext?->parent;
+        }
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        if (!$metadata->hasAssociation($association) || !$metadata->getAssociationMapping($association)->isToOneOwningSide()) {
+            throw new LogicException('Relationship joins require a mapped owning to-one association.');
+        }
+        $existing = $this->findAssociationJoin($alias);
+        if ($existing !== null && ($existing->getAlias() !== $alias || $existing->getJoin() !== $this->rootAlias.'.'.$association
+            || $existing->getJoinType() !== $type->value || $existing->getIndexBy() !== null)) {
+            throw new LogicException('A reused join alias must retain its relationship, exact spelling, and explicit join type.');
+        }
+        if ($fetch && $existing?->getCondition() !== null) { throw new LogicException('Conditionally joined relationships cannot be fetched.'); }
+    }
+
+    /** Add a whole-entity selection once without creating duplicate payload columns on repeated calls.
+     * @param QueryBuilder $builder Destination builder being assembled or edited.
+     * @param string $alias Validated mapped relationship alias.
+     * @return void
+     */
+    private function selectJoinedAlias(QueryBuilder $builder, string $alias): void
+    {
+        $selected = false;
+        foreach ($builder->getDQLPart('select') as $selection) {
+            if (in_array($alias, $selection->getParts(), true)) { $selected = true; }
+        }
+        if (!$selected) { $builder->addSelect($alias); }
+    }
+
+    /** Merge immutable join definitions while retaining previously attached ON restrictions.
+     * Rebuilding through Doctrine's join methods preserves its alias ownership for nested paths.
+     * @param QueryBuilder $builder Private destination builder; callers clone before multi-part attachment.
+     * @param Join $incoming New or reopened mapped association join.
+     * @return void
+     * @throws LogicException If an existing alias represents a different path or join type.
+     */
+    private function mergeAssociationJoin(QueryBuilder $builder, Join $incoming): void
+    {
+        $joins = [];
+        $replaced = false;
+        foreach ($builder->getDQLPart('join') as $parts) {
+            foreach ($parts as $existing) {
+                $join = $existing;
+                if (strtolower($existing->getAlias()) === strtolower($incoming->getAlias())) {
+                    if ($existing->getAlias() !== $incoming->getAlias() || $existing->getJoin() !== $incoming->getJoin()
+                        || $existing->getJoinType() !== $incoming->getJoinType() || $existing->getIndexBy() !== null) {
+                        throw new LogicException('A reused join alias must retain its relationship and explicit join type.');
+                    }
+                    $old = (string) $existing->getCondition();
+                    $new = (string) $incoming->getCondition();
+                    $condition = $old === '' ? $new : ($new === '' || $new === $old ? $old : '('.$old.') AND ('.$new.')');
+                    $join = new Join($existing->getJoinType(), $existing->getJoin(), $existing->getAlias(), Join::WITH, $condition === '' ? null : $condition);
+                    $replaced = true;
+                }
+                $joins[] = new Join($join->getJoinType(), $join->getJoin(), $join->getAlias(), $join->getConditionType(),
+                    $join->getCondition() === null ? null : (string) $join->getCondition(), $join->getIndexBy());
+            }
+        }
+        if (!$replaced) { $joins[] = $incoming; }
+        $builder->resetDQLPart('join');
+        foreach ($joins as $join) {
+            if ($join->getJoinType() === Join::LEFT_JOIN) {
+                $builder->leftJoin($join->getJoin(), $join->getAlias(), $join->getConditionType(), $join->getCondition(), $join->getIndexBy());
+            } else {
+                $builder->innerJoin($join->getJoin(), $join->getAlias(), $join->getConditionType(), $join->getCondition(), $join->getIndexBy());
+            }
+        }
+    }
+
+    /** Attach one complete owning join scope after validating all staged selections, joins, and bindings.
+     * Joins and ON bindings persist independently of replaceable parent WHERE groups. WHERE predicates
+     * are appended as one complete expression to their current owner; existing conditions never disappear.
+     * @param RelatedQueryContext $context Open owning scope with an INNER/LEFT mode already selected.
+     * @return void
+     * @throws LogicException If the shape, aliases, parameter ownership, or fetching path is invalid.
+     * @throws \Exception If joined metadata cannot be loaded.
+     */
+    private function finishJoinedQuery(RelatedQueryContext $context): void
+    {
+        $parent = $context->parent;
+        $roots = $this->query->getDQLPart('from');
+        if (!$context->owning || $parent->openChildQuery !== $this || count($roots) !== 1 || !$roots[0] instanceof From
+            || $roots[0]->getFrom() !== static::modelClass() || $roots[0]->getAlias() !== $this->rootAlias || $roots[0]->getIndexBy() !== null
+            || !str_starts_with($this->query->getDQL(), 'SELECT ') || $this->query->getMaxResults() !== null || $this->query->getFirstResult() !== 0
+            || $this->query->getDQLPart('groupBy') !== [] || $this->query->getDQLPart('having') !== null
+            || $this->query->getDQLPart('distinct') || $this->query->getHints() !== [] || $this->joinsCollection) {
+            throw new LogicException('Joined scopes require an unbounded entity SELECT without grouping, indexing, DISTINCT, or hints.');
+        }
+        $parent->validateAssociationJoin($context->association, $this->rootAlias, JoinType::from($context->mode->value), $context->fetch);
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        $aliases = [$this->rootAlias => $metadata];
+        $nested = [];
+        $persistent = $this->persistentParameters;
+        foreach ($this->query->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) {
+                $path = explode('.', $join->getJoin());
+                $owner = $aliases[$path[0]] ?? null;
+                if (count($path) !== 2 || $owner === null || !$owner->hasAssociation($path[1])
+                    || !$owner->getAssociationMapping($path[1])->isToOneOwningSide() || $join->getIndexBy() !== null) {
+                    throw new LogicException('Joined scopes support only mapped owning to-one paths.');
+                }
+                $aliases[$join->getAlias()] = $this->entityManager->getClassMetadata($owner->getAssociationTargetClass($path[1]));
+                $nested[] = $join;
+                foreach ($this->parameterNames((string) $join->getCondition()) as $name => $present) { $persistent[$name] = true; }
+            }
+        }
+        $fetches = [];
+        $selectsRoot = false;
+        foreach ($this->query->getDQLPart('select') as $selection) {
+            foreach ($selection->getParts() as $part) {
+                if (!isset($aliases[$part])) { throw new LogicException('Joined scopes cannot return scalar or partial selections.'); }
+                if ($part === $this->rootAlias) { $selectsRoot = true; }
+                if ($part !== $this->rootAlias) { $fetches[] = $part; }
+            }
+        }
+        if (!$selectsRoot) { throw new LogicException('Joined scopes must retain their complete target entity selection.'); }
+        if ($fetches !== [] && !$context->fetch) { throw new LogicException('Nested fetching requires every parent scope to select a fetching join mode.'); }
+        if ($context->joinCondition && ($nested !== [] || $fetches !== [] || $this->query->getDQLPart('orderBy') !== []
+            || $context->fetch || $parent->activeGroup !== null || $parent->isAliasSelected($this->rootAlias))) {
+            throw new LogicException('ON-condition scopes require local nonfetching predicates outside parent WHERE groups.');
+        }
+        foreach ($this->query->getParameters() as $parameter) {
+            if ($parent->query->getParameter($parameter->getName()) !== null) { throw new LogicException('A relationship parameter collides with an existing parent binding.'); }
+        }
+        $predicate = $this->query->getDQLPart('where');
+        $copy = clone $parent->query;
+        $parent->mergeAssociationJoin($copy, new Join($context->mode->value, $parent->rootAlias.'.'.$context->association,
+            $this->rootAlias, $context->joinCondition ? Join::WITH : null, $context->joinCondition && $predicate !== null ? (string) $predicate : null));
+        foreach ($nested as $join) { $parent->mergeAssociationJoin($copy, $join); }
+        foreach ($copy->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) {
+                if ($parent->isReservedChildAlias($join->getAlias())) { throw new LogicException('A joined alias collides with a captured child scope.'); }
+            }
+        }
+        if ($context->fetch) { $parent->selectJoinedAlias($copy, $this->rootAlias); }
+        foreach ($fetches as $alias) { $parent->selectJoinedAlias($copy, $alias); }
+        foreach ($this->query->getDQLPart('orderBy') as $ordering) { $copy->add('orderBy', clone $ordering, true); }
+        foreach ($this->query->getDQLPart('orderBy') as $ordering) {
+            foreach ($this->parameterNames((string) $ordering) as $name => $present) { $persistent[$name] = true; }
+        }
+
+        // All shape and collision checks above precede mutation of the parent. New Parameter wrappers
+        // and rendered predicates/joins prevent retained child builders from modifying the attachment.
+        $parent->query = $copy;
+        foreach ($this->query->getParameters() as $parameter) {
+            $name = (string) $parameter->getName();
+            if ($context->joinCondition || isset($persistent[$name])) {
+                $parent->query->setParameter($name, $parameter->getValue(), $parameter->getType());
+                $parent->persistentParameters[$name] = true;
+            } else {
+                $parent->registerParameter($name, $parameter->getValue(), $parameter->getType());
+            }
+        }
+        $parent->openChildQuery = null;
+        if (!$context->joinCondition && $predicate !== null) { $parent->appendCondition((string) $predicate); }
+        $context->closed = true;
+    }
+
+    /** Remove ordering and only the bindings no retained clause still needs, on an execution clone.
+     * Generated field ordering has no bindings. Custom target methods may bind sort priorities;
+     * retaining those after dropping ORDER BY would cause Doctrine's parameter-count validation to fail.
+     * @return void
+     */
+    private function removeOrdering(): void
+    {
+        $ordered = [];
+        foreach ($this->query->getDQLPart('orderBy') as $ordering) {
+            foreach ($this->parameterNames((string) $ordering) as $name => $present) { $ordered[$name] = true; }
+        }
+        $this->query->resetDQLPart('orderBy');
+        if ($ordered !== []) {
+            $retained = $this->parameterNames($this->query->getDQL());
+            foreach ($ordered as $name => $present) {
+                $parameter = $this->query->getParameter($name);
+                if (!isset($retained[$name]) && $parameter !== null) { $this->query->getParameters()->removeElement($parameter); }
+            }
+        }
+    }
+
+    /** Read actual named/positional placeholders with Doctrine's lexer, ignoring quoted literal text.
+     * This only identifies parameter ownership; Doctrine remains responsible for parsing and SQL generation.
+     * @param string $dql Complete query or developer-owned join/order expression.
+     * @return array<int|string, true> Parameter names without their leading colon or question mark.
+     */
+    private function parameterNames(string $dql): array
+    {
+        $names = [];
+        $lexer = new Lexer($dql);
+        while ($lexer->moveNext()) {
+            if ($lexer->lookahead->type === TokenType::T_INPUT_PARAMETER) {
+                $names[ltrim($lexer->lookahead->value, ':?')] = true;
+            }
+        }
+        return $names;
+    }
+
+    /** Select one explicit SQL mode without executing or changing the parent's builder.
+     * Owning modes are selected before predicates so aliases never require text rewriting.
+     * Inverse scopes retain their ability to change existence mode after adding filters.
+     * @param RelatedQueryMode $mode Existence predicate or an owning to-one join.
+     * @param bool $fetch Whether a join also selects its target entity.
+     * @return void
+     * @throws LogicException If direction, mode timing, aliases, fetch ancestry, or scope state is invalid.
+     */
+    protected function setRelatedMode(RelatedQueryMode $mode, bool $fetch = false): void
+    {
+        $this->assertMutable(true);
+        $context = $this->relatedContext;
+        if ($context === null) { throw new LogicException('Relationship modes require a scope opened by use...Query().'); }
+        if (!$context->owning && $mode->isJoin()) { throw new LogicException('Inverse child scopes support only existence predicates.'); }
+        if ($context->owning) {
+            $this->assertFreshRelationMode();
+            $alias = $context->subqueryAlias;
+            if ($mode->isJoin()) {
+                if ($context->parent->relatedContext?->joinCondition) { throw new LogicException('ON-condition scopes cannot add nested joins.'); }
+                $alias = $context->requestedAlias ?? $context->parent->associationAlias($context->association);
+                $context->parent->validateAssociationJoin($context->association, $alias, JoinType::from($mode->value), $fetch);
+                if ($fetch && $context->parent->relatedContext !== null
+                    && (!$context->parent->relatedContext->mode?->isJoin() || !$context->parent->relatedContext->fetch)) {
+                    throw new LogicException('Nested fetching requires every parent scope to select a fetching join mode.');
+                }
+            }
+            $this->rootAlias = $alias;
+            $this->query->select($alias)->resetDQLPart('from')->from(static::modelClass(), $alias);
+        }
+        $context->mode = $mode;
+        $context->fetch = $fetch;
+        $context->joinCondition = false;
     }
 
     /** Capture a complete correlated subquery and transfer its bindings to the parent's active owner.
@@ -639,11 +993,13 @@ abstract class Query
      */
     protected function finishChildQuery(): void
     {
-        $this->assertMutable();
+        $this->assertMutable(true);
         $context = $this->relatedContext;
-        if ($context === null || $context->negated === null || $this->activeGroup !== null) {
-            throw new LogicException('Finish child OR groups and select asExists() or asNotExists() before end().');
+        if ($context === null || $context->mode === null || $this->activeGroup !== null) {
+            $choices = $context?->owning ? 'asExists(), asNotExists(), asInnerJoin(), or asLeftJoin()' : 'asExists() or asNotExists()';
+            throw new LogicException('Finish child OR groups and select '.$choices.' before end().');
         }
+        if ($context->mode->isJoin()) { $this->finishJoinedQuery($context); return; }
         $parent = $context->parent;
         $roots = $this->query->getDQLPart('from');
         $selections = $this->query->getDQLPart('select');
@@ -664,9 +1020,17 @@ abstract class Query
         }
         $this->rememberChildAliases($this->queryAliases(), $this->rootAlias);
         $subquery = clone $this->query;
-        $subquery->select('1')->andWhere('IDENTITY('.$this->rootAlias.'.'.$context->association.') = '.$context->parentIdentifier);
+        $correlation = 'IDENTITY('.$this->rootAlias.'.'.$context->association.') = '.$context->parentIdentifier;
+        if ($context->owning) {
+            $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+            $fields = $metadata->getIdentifierFieldNames();
+            if (count($fields) !== 1) { throw new LogicException('Owning existence scopes require a single target identifier.'); }
+            $target = $metadata->hasAssociation($fields[0]) ? 'IDENTITY('.$this->rootAlias.'.'.$fields[0].')' : $this->rootAlias.'.'.$fields[0];
+            $correlation = $target.' = IDENTITY('.$parent->rootAlias.'.'.$context->association.')';
+        }
+        $subquery->select('1')->andWhere($correlation);
         $predicate = $parent->query->expr()->exists($subquery->getDQL());
-        if ($context->negated) { $predicate = $parent->query->expr()->not($predicate); }
+        if ($context->mode === RelatedQueryMode::NOT_EXISTS) { $predicate = $parent->query->expr()->not($predicate); }
 
         // Validation above leaves the parent untouched on failure. Import every child binding into
         // the current group before appending its single predicate; group replacement owns them all.
@@ -745,13 +1109,17 @@ abstract class Query
     }
 
     /** Keep closed snapshots fixed and prevent parent edits from changing an open child's owner.
+     * @param bool $allowUnselectedMode Whether internal mode/completion operations may precede owning mode selection.
      * @return void
      * @throws LogicException If this child is closed or another child must be finished first.
      */
-    protected function assertMutable(): void
+    protected function assertMutable(bool $allowUnselectedMode = false): void
     {
         if ($this->relatedContext?->closed || $this->openChildQuery !== null) {
             throw new LogicException('Finish the open child before changing its parent; a closed child cannot be reused.');
+        }
+        if (!$allowUnselectedMode && $this->relatedContext?->owning && $this->relatedContext->mode === null) {
+            throw new LogicException('Select asExists(), asNotExists(), asInnerJoin(), or asLeftJoin() before editing an owning relationship scope.');
         }
     }
 

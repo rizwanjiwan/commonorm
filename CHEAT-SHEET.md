@@ -62,6 +62,7 @@ missing or stale. Neither command creates database tables; use section 2 next.
 | `src/Database/entities/base/UserBase.php` | Generated properties, getters, setters, and constants; rebuilt by `build`. |
 | `src/Database/query/base/UserQueryBase.php` | Generated typed filters and ordering methods; rebuilt by `build`. |
 | `src/Database/query/aggregate/UserAggregateQuery.php` | Generated aggregate reports; rebuilt by `build`. |
+| `src/Database/query/related/UserRelatedQuery.php` | Generated owning relationship modes; rebuilt by `build`. |
 | `src/Database/repositories/base/UserRepositoryBase.php` | Generated persistence/query entry points; rebuilt by `build`. |
 | `src/Database/entities/User.php` | Created once; add application behavior here. |
 | `src/Database/query/UserQuery.php` | Created once; add application searches here. |
@@ -291,6 +292,25 @@ Aliases match typed DTO constructor parameters. Exact-input SUM/AVG values are s
 ungrouped empty input and nullable fields can produce NULL. One SELECT returns the group list
 without entity hydration. Apply filters before `aggregate()`. See the guide for type contracts,
 source snapshots, safe to-one joins, generated-file rebuilding, and database precision limits.
+
+### 1.9 Filter and fetch through typed relationship scopes
+
+For the [task/owner/team schema](docs/RELATIONSHIPS.md), choose the SQL purpose before
+filters and close each scope on the retained parent:
+
+```php
+$tasks = TaskQuery::create($manager)->filterByTenantId($authorizedTenantId);
+$owner = $tasks->useOwnerQuery()->asInnerJoin(fetch: true)->filterByIsActive(true);
+$owner->useTeamQuery()->asInnerJoin(fetch: true)->filterByName('Support')->end();
+$owner->end();
+$tasks->useReviewerQuery()->asLeftJoin(fetch: true)->end();
+$results = $tasks->orderById()->find();
+```
+
+Use `asExists()` or `asNotExists()` when only presence/absence matters. Joined filters
+normally go in WHERE; `asJoinCondition()` explicitly uses ON and requires a nonfetching
+join. `end()` returns void. Rebuild related scopes and the generated `JoinType` enum with
+query bases. The guide covers aliases, optional paths, supported shapes, and naming changes.
 
 ## 2. Build and run migrations
 

@@ -11,6 +11,42 @@ use rizwanjiwan\commonorm\Types\TypeRegistry;
 /** Exercises failure boundaries that protect handwritten source and stored enum definitions. */
 class GenerationContractTest extends PackageTestCase
 {
+    /** Unowned owning-scope destinations receive the same preflight protection as other generated files.
+     * @return void
+     * @throws \Exception If independent fixture import or setup fails.
+     */
+    public function testUnownedRelatedQueryStopsBuildBeforeWrites(): void
+    {
+        (new PropelImporter($this->configuration))->import(__DIR__.'/Fixtures/propel/reference.schema.xml', $this->configuration);
+        $directory = $this->configuration->sourceDirectory.'/query/related';
+        mkdir($directory, 0775, true);
+        $path = $directory.'/UserRelatedQuery.php';
+        file_put_contents($path, '<?php /* application relationship source */');
+        try { (new Generator($this->configuration))->build(); self::fail('An unowned related destination must be preserved.'); }
+        catch (\RuntimeException $exception) { self::assertStringContainsString('unowned', $exception->getMessage()); }
+        self::assertSame('<?php /* application relationship source */', file_get_contents($path));
+        self::assertDirectoryDoesNotExist($this->configuration->sourceDirectory.'/entities');
+    }
+
+    /** Owning role names take precedence; an ambiguous inverse self-relation receives an explicit Via suffix.
+     * @return void
+     * @throws \Exception If independent mapping setup or deterministic generation fails.
+     */
+    public function testOwningAndInverseSelfScopesHaveUnambiguousNames(): void
+    {
+        mkdir($this->configuration->mappingDirectory, 0775, true);
+        $template = file_get_contents(__DIR__.'/Fixtures/references/entity.xml.tpl');
+        $content = '<id name="id" type="integer"/><many-to-one field="user" target-entity="'.$this->generated('entities\\User')
+            .'"><join-column name="user_id" referenced-column-name="id" nullable="true"/></many-to-one>';
+        $xml = str_replace(['NAMESPACE', 'MODEL', 'TABLE', 'CONTENT'], [$this->configuration->namespace, 'User', 'scope_user', $content], $template);
+        file_put_contents($this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->generated('entities\\User')).'.dcm.xml', $xml);
+        (new Generator($this->configuration))->build();
+        $source = file_get_contents($this->configuration->sourceDirectory.'/query/base/UserQueryBase.php');
+        self::assertStringContainsString('function useUserQuery(', $source);
+        self::assertStringContainsString('function useUserViaUserQuery(', $source);
+        self::assertSame([], (new Generator($this->configuration))->build(true)->changedPaths);
+    }
+
     /** An application-owned aggregate destination must stop the build before any generated replacement.
      * @return void
      * @throws \Exception If independent fixture import or setup fails.

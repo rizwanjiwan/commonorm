@@ -50,6 +50,7 @@ class Generator
             $generated[$root.'/entities/base/'.$name.'Base.php'] = $this->entity($model);
             $generated[$root.'/query/base/'.$name.'QueryBase.php'] = $this->query($model);
             $generated[$root.'/query/child/'.$name.'ChildQuery.php'] = $this->childQuery($model);
+            $generated[$root.'/query/related/'.$name.'RelatedQuery.php'] = $this->childQuery($model, true);
             $generated[$root.'/query/aggregate/'.$name.'AggregateQuery.php'] = $this->aggregateQuery($model);
             $generated[$root.'/repositories/base/'.$name.'RepositoryBase.php'] = $this->repository($model);
             foreach (['entities' => $name, 'query' => $name.'Query', 'repositories' => $name.'Repository'] as $directory => $class) {
@@ -58,7 +59,7 @@ class Generator
                     .'class '.$class.' extends base\\'.$class.'Base'."\n{\n}\n";
             }
         }
-        foreach (['Comparison', 'SortDirection'] as $enum) {
+        foreach (['Comparison', 'SortDirection', 'JoinType'] as $enum) {
             $source = file_get_contents(dirname(__DIR__).'/'.$enum.'.php');
             $source = str_replace('namespace rizwanjiwan\\commonorm;', 'namespace '.$namespace.';', $source);
             $generated[$root.'/'.$enum.'.php'] = str_replace('declare(strict_types=1);', 'declare(strict_types=1);'."\n\n/** ".Files::MARKER.'; edit the mappings and rebuild. */', $source);
@@ -183,7 +184,7 @@ class Generator
         $namespace = $this->configuration->namespace;
         $name = $model->shortName();
         $code = $this->header($namespace.'\\query\\base')
-            .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n\n"
+            .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n".'use '.$namespace.'\\JoinType;'."\n\n"
             .'/** Explicit typed query methods for '.$name.'.'."\n * Inherits exists(): one scalar SELECT without loading entities or changing this query.\n * Related use...Query() methods return generated child subtypes; select a mode and end() before parent execution.\n * Inherits deleteBulk(): limited identifier-only deletion; requires empty or explicitly accepted stale managed state.\n * Bulk deletion bypasses ORM events, removal cascades, and implicit version checks.\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
             .'class '.$name.'QueryBase extends \\rizwanjiwan\\commonorm\\Query\\Query'."\n{\n"
             .'    /** Declare the concrete mapped entity.'."\n     * @return class-string<\\".$model->class."> Entity class.\n     */\n"
@@ -196,18 +197,40 @@ class Generator
             .'     * @throws \\Exception If mapped metadata cannot be loaded.'."\n"
             .'     */'."\n"
             .'    public function aggregate(): '.$aggregate."\n    {\n        return new ".$aggregate."(\$this->entityManager, \$this->aggregateBuilder());\n    }\n";
+        $methods = [];
         foreach ($model->fields as $field) { $code .= $this->queryField($field, '$this->rootAlias.'.var_export('.'.$field->name, true)); }
         foreach ($model->associations as $association) {
             $target = $this->targetField($association);
             $field = new Field($association->scalarName, $association->column, $target->type, $association->nullable);
             $code .= $this->queryField($field, "'IDENTITY('.\$this->rootAlias.".var_export('.'.$association->name.')', true));
             $method = ucfirst($association->name);
-            $alias = 'related_'.$association->name;
-            $code .= '    /** Join '.$association->name.'; fetch=true also hydrates it to avoid per-row reads.'."\n     * @param bool \$fetch Whether to select the related entity; child predicates reject fetch selections at end().\n     * @return static This query.\n     * @throws \\LogicException If a child is closed or another child scope is unfinished.\n     */\n"
-                .'    public function join'.$method.'(bool $fetch = false): static'."\n    {\n        \$this->assertMutable();\n        \$alias = \$this->rootAlias === 'e' ? ".var_export($alias, true).' : $this->rootAlias.'.var_export('_'.$alias, true).";\n        if (!in_array(\$alias, \$this->query->getAllAliases(), true)) {\n            \$this->query->leftJoin(\$this->rootAlias.".var_export('.'.$association->name, true).", \$alias);\n        }\n        if (\$fetch) {\n            \$this->query->addSelect(\$alias);\n        }\n        return \$this;\n    }\n"
+            $targetName = $this->models[$association->target]->shortName();
+            $scopeClass = '\\'.$namespace.'\\query\\related\\'.$targetName.'RelatedQuery';
+            $scopeMethod = 'use'.$method.'Query';
+            if (isset($methods[strtolower($scopeMethod)])) { throw new InvalidArgumentException('Owning query method collision in '.$model->class.'.'.$scopeMethod.'.'); }
+            $methods[strtolower($scopeMethod)] = true;
+            $code .= '    /** Join '.$association->name.'; optional fetching hydrates it to avoid per-row reads.'."\n"
+                .'     * @param bool $fetch Whether to select the complete related entity.'."\n"
+                .'     * @param JoinType|null $type Explicit join type, or NULL to reuse an existing type/default to LEFT.'."\n"
+                .'     * @param string|null $alias Developer-owned alias, or NULL for the generated relationship-role alias.'."\n"
+                .'     * @return static This query.'."\n"
+                .'     * @throws \\LogicException If scope state, aliases, join types, or conditional fetching conflict.'."\n"
+                .'     * @throws \\Exception If association metadata cannot be loaded.'."\n     */\n"
+                .'    public function join'.$method.'(bool $fetch = false, ?JoinType $type = null, ?string $alias = null): static'."\n    {\n"
+                .'        $this->joinAssociation('.var_export($association->name, true).', $fetch, $type, $alias);'."\n        return \$this;\n    }\n"
+                .'    /** Open a typed scope following the owning '.$association->name.' relationship.'."\n"
+                .'     * Choose asExists()/asNotExists()/asInnerJoin()/asLeftJoin() before filters; close with end().'."\n"
+                .'     * @param string|null $alias Optional developer-owned alias for join modes.'."\n"
+                .'     * @return '.$scopeClass.' Fresh scope inheriting concrete '.$targetName.'Query methods.'."\n"
+                .'     * @throws \\LogicException If another scope is unfinished or the target constructor changes its query.'."\n     */\n"
+                .'    public function '.$scopeMethod.'(?string $alias = null): '.$scopeClass."\n    {\n"
+                .'        $this->assertMutable();'."\n"
+                .'        $scope = new '.$scopeClass.'($this->entityManager);'."\n"
+                .'        $this->beginChildQuery($scope, '.var_export($association->name, true).", '', true, \$alias);\n        return \$scope;\n    }\n"
                 .'    /** Filter through an authorized related model.'."\n     * @param \\".$association->target.'|null $value Related model.'."\n     * @return static This query.\n     * @throws \\InvalidArgumentException If a non-null related model has no identifier.\n     */\n"
                 .'    public function filterBy'.$method.'(?\\'.$association->target.' $value): static'."\n    {\n        \$id = \$value?->get".ucfirst($target->name)."();\n        if (\$value !== null && \$id === null) {\n            throw new \\InvalidArgumentException('Related filters require a persisted identifier.');\n        }\n        return \$this->filterBy".ucfirst($association->scalarName)."(\$id);\n    }\n";
         }
+        $owningMethods = $methods;
         $parentIdentifier = '';
         foreach ($model->fields as $field) {
             if ($field->identifier) { $parentIdentifier = '$this->rootAlias.'.var_export('.'.$field->name, true); }
@@ -215,14 +238,14 @@ class Generator
         foreach ($model->associations as $association) {
             if ($association->identifier) { $parentIdentifier = "'IDENTITY('.\$this->rootAlias.".var_export('.'.$association->name.')', true); }
         }
-        $methods = [];
         foreach ($this->models as $child) {
             $associations = [];
             foreach ($child->associations as $association) {
                 if ($association->target === $model->class) { $associations[] = $association; }
             }
             foreach ($associations as $association) {
-                $method = 'use'.$child->shortName().(count($associations) > 1 ? 'Via'.ucfirst($association->name) : '').'Query';
+                $simple = 'use'.$child->shortName().'Query';
+                $method = 'use'.$child->shortName().(count($associations) > 1 || isset($owningMethods[strtolower($simple)]) ? 'Via'.ucfirst($association->name) : '').'Query';
                 if (isset($methods[strtolower($method)])) { throw new InvalidArgumentException('Child query method collision in '.$model->class.'.'.$method.'.'); }
                 $methods[strtolower($method)] = true;
                 $childClass = '\\'.$namespace.'\\query\\child\\'.$child->shortName().'ChildQuery';
@@ -355,34 +378,54 @@ class Generator
      * Keeping these three public methods here preserves the ordinary query API while allowing
      * generated filters and alias-aware application methods to compose inside the child scope.
      * @param Model $model Entity whose concrete query is extended.
-     * @return string Replaceable generated child query source with complete public contracts.
+     * @param bool $owning Whether this subtype also supports following an owning association as a join.
+     * @return string Replaceable generated relationship query source with complete public contracts.
      */
-    private function childQuery(Model $model): string
+    private function childQuery(Model $model, bool $owning = false): string
     {
         $namespace = $this->configuration->namespace;
         $name = $model->shortName();
-        return $this->header($namespace.'\\query\\child')
-            .'/** Related-record predicate scope for '.$name.'; obtain it through a parent use...Query() method.'."\n"
+        $class = $name.($owning ? 'RelatedQuery' : 'ChildQuery');
+        $code = $this->header($namespace.'\\query\\'.($owning ? 'related' : 'child'))
+            .'/** Relationship scope for '.$name.'; obtain it through a parent use...Query() method.'."\n"
             .' * Inherits generated filters and concrete application methods. No terminal read/write operation is allowed.'."\n"
-            .' * Select a mode explicitly, then end() once to capture the predicate on its parent.'."\n */\n"
-            .'class '.$name.'ChildQuery extends \\'.$namespace.'\\query\\'.$name.'Query'."\n{\n"
-            .'    /** Require at least one child satisfying this complete scope; execution remains on the parent.'."\n"
-            .'     * @return static This open child scope; a later mode selection replaces this choice.'."\n"
-            .'     * @throws \\LogicException If this is not an open child scope or another child is unfinished.'."\n"
-            .'     */'."\n    public function asExists(): static\n    {\n        \$this->setChildQueryMode(false);\n        return \$this;\n    }\n"
-            .'    /** Require no child satisfying this complete scope, including parents with no children.'."\n"
-            .'     * @return static This open child scope; a later mode selection replaces this choice.'."\n"
-            .'     * @throws \\LogicException If this is not an open child scope or another child is unfinished.'."\n"
-            .'     */'."\n    public function asNotExists(): static\n    {\n        \$this->setChildQueryMode(true);\n        return \$this;\n    }\n"
-            .'    /** Attach the completed predicate and typed bindings to the parent without executing SQL.'."\n"
+            .' * Select a SQL mode explicitly, then end() once to attach this scope to its parent.'."\n */\n"
+            .'class '.$class.' extends \\'.$namespace.'\\query\\'.$name.'Query'."\n{\n"
+            .'    /** Require a matching related row; select owning modes before adding filters.'."\n"
+            .'     * @return static This open relationship scope.'."\n"
+            .'     * @throws \\LogicException If mode timing, scope direction, or completion state is invalid.'."\n"
+            .'     */'."\n    public function asExists(): static\n    {\n        \$this->setRelatedMode(\\rizwanjiwan\\commonorm\\Query\\RelatedQueryMode::EXISTS);\n        return \$this;\n    }\n"
+            .'    /** Require no matching related row, including an absent owning relationship.'."\n"
+            .'     * @return static This open relationship scope; choose owning modes before filters.'."\n"
+            .'     * @throws \\LogicException If mode timing, scope direction, or completion state is invalid.'."\n"
+            .'     */'."\n    public function asNotExists(): static\n    {\n        \$this->setRelatedMode(\\rizwanjiwan\\commonorm\\Query\\RelatedQueryMode::NOT_EXISTS);\n        return \$this;\n    }\n";
+        if ($owning) {
+            foreach (['asInnerJoin' => 'INNER_JOIN', 'asLeftJoin' => 'LEFT_JOIN'] as $method => $mode) {
+                $code .= '    /** Follow this owning relationship with a '.$mode.'; choose before adding filters.'."\n"
+                    .'     * @param bool $fetch Whether to hydrate this target; nested fetching also requires fetched ancestors.'."\n"
+                    .'     * @return static This open owning relationship scope.'."\n"
+                    .'     * @throws \\LogicException If aliases, join types, mode timing, or fetch ancestry conflict.'."\n"
+                    .'     * @throws \\Exception If association metadata cannot be loaded.'."\n     */\n"
+                    .'    public function '.$method.'(bool $fetch = false): static'."\n    {\n"
+                    .'        $this->setRelatedMode(\\rizwanjiwan\\commonorm\\Query\\RelatedQueryMode::'.$mode.', $fetch);'."\n        return \$this;\n    }\n";
+            }
+            $code .= '    /** Place local predicates in this nonfetching join\'s ON condition rather than WHERE.'."\n"
+                .'     * @return static This open scope; choose placement before adding filters.'."\n"
+                .'     * @throws \\LogicException If mode, timing, fetching, parent groups, or eager mapping is incompatible.'."\n"
+                .'     * @throws \\Exception If the owning association metadata cannot be loaded.'."\n     */\n"
+                .'    public function asJoinCondition(): static'."\n    {\n        \$this->setJoinConditionMode();\n        return \$this;\n    }\n";
+        }
+        $code .= '    /** Attach the completed scope and typed bindings to the parent without executing SQL.'."\n"
             .'     * @return void Continue filtering or executing the retained parent query.'."\n"
             .'     * @throws \\LogicException If the mode is missing, a scope is unfinished/closed, or its shape/ownership is unsupported.'."\n"
+            .'     * @throws \\Exception If relationship metadata cannot be resolved.'."\n"
             .'     */'."\n    public function end(): void\n    {\n        \$this->finishChildQuery();\n    }\n"
             .'    /** Forbid executing or cloning this subtype, including standalone construction without a parent.'."\n"
             .'     * @return void Never returns; only the completed parent may execute or clone.'."\n"
             .'     * @throws \\LogicException Always; this subtype only builds related-record predicates.'."\n"
             .'     */'."\n    protected function assertGroupComplete(): void\n    {\n"
             ."        throw new \\LogicException('Execute or clone the parent after end(); child query scopes cannot execute or clone.');\n    }\n}\n";
+        return $code;
     }
 
     /** Render the two explicit query operations for one scalar expression.
