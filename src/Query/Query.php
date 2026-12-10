@@ -36,9 +36,21 @@ abstract class Query
 
     protected readonly EntityManagerInterface $entityManager;
     protected QueryBuilder $query;
+    /** Generated filters use this alias; ordinary queries retain the established e alias. */
+    protected string $rootAlias = 'e';
     /** Enable Doctrine's identifier window when joins can produce several rows per root model. */
     protected bool $joinsCollection = false;
     private int $parameterNumber = 0;
+    /** Separate namespaces let child bindings move to the parent without rewriting DQL. */
+    private string $parameterPrefix = 'commonorm_';
+    /** Monotonic scope number owned by the outermost query, including nested child scopes. */
+    private int $childQueryNumber = 0;
+    /** @var array<string, string> Reserved DQL aliases mapped to the child root that owns them. */
+    private array $childAliases = [];
+    /** The related-only public API lives on generated child subclasses, not ordinary queries. */
+    private ?RelatedQueryContext $relatedContext = null;
+    /** @var Query<object>|null Unfinished child; keeps the parent's condition ownership fixed. */
+    private ?Query $openChildQuery = null;
     /** @var list<string> Ordinary AND conditions. */
     private array $conditions = [];
     /** @var array<string, Orx> Replaceable, named OR expressions. */
@@ -77,7 +89,7 @@ abstract class Query
      * Custom expression trees are captured as strings when appended, so their mutable child objects
      * cannot be shared by this query and its clone. Immutable date binding values can remain shared.
      * @return void
-     * @throws LogicException If a group is unfinished when the query is cloned.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      */
     public function __clone()
     {
@@ -95,7 +107,7 @@ abstract class Query
 
     /** Fetch models matching the query built so far.
      * @return list<T> Ordered models, respecting an explicit limit.
-     * @throws LogicException If an OR group is unfinished.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If Doctrine cannot execute or hydrate the query.
      */
     public function find(): array
@@ -111,7 +123,7 @@ abstract class Query
     /** Remove matching models through Doctrine so lifecycle hooks and mapped cascades still run.
      * Like repository save/remove, this flushes the manager's entire pending unit of work once.
      * @return int Number of selected root models removed, respecting an explicit query limit.
-     * @throws LogicException If an OR group is unfinished.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If selection, removal, a lifecycle hook, or the flush fails. Writes are never retried.
      */
     public function delete(): int
@@ -136,7 +148,7 @@ abstract class Query
      * @return int Actual root rows deleted, excluding database cascades; concurrent removals may
      *     reduce this below the selected count. limit(0) returns zero without executing SQL.
      * @throws LogicException If query bounds are missing/negative, it has an unsupported shape or unfinished
-     *     group, or its manager contains managed/pending state without explicit permission.
+     *     scope, its aliases collide, or its manager contains managed/pending state without explicit permission.
      * @throws \Exception If metadata loading, conversion, selection, deletion, or a transaction fails.
      */
     public function deleteBulk(bool $allowStaleManagedState = false): int
@@ -275,6 +287,7 @@ abstract class Query
 
     /** Fetch the first match without changing the original query's limit.
      * @return T|null First model, or null.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If query execution fails.
      */
     public function findOne(): ?object
@@ -286,6 +299,7 @@ abstract class Query
 
     /** Fetch a required model using the same failure boundary as other query operations.
      * @return T First matching model.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \UnexpectedValueException If there is no match.
      * @throws \Exception If execution fails.
      */
@@ -300,7 +314,7 @@ abstract class Query
      * SQL-row offset policy. Ordering is omitted only on the clone because it cannot change whether
      * a row remains after that offset. Filters, joins, bindings, and the source query stay intact.
      * @return bool Whether at least one matching row remains after the retained offset.
-     * @throws LogicException If an OR group is unfinished.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If metadata loading, parameter conversion, or query execution fails.
      */
     public function exists(): bool
@@ -320,6 +334,7 @@ abstract class Query
 
     /** Count matching models independently of any prior limit or page.
      * @return int Matching model count.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If the count query fails.
      */
     public function count(): int
@@ -345,6 +360,7 @@ abstract class Query
      * @param PaginationMode $mode Strict boundaries by default; opt into legacy endpoint behavior explicitly.
      * @return Page<T> Completed model page.
      * @throws InvalidArgumentException If the page size is not positive, or a strict page is not positive.
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      * @throws \Exception If execution fails.
      */
     public function paginate(int $page, int $pageSize, PaginationMode $mode = PaginationMode::STRICT): Page
@@ -365,9 +381,11 @@ abstract class Query
     /** Select distinct root rows when a custom join repeats the same model in the SQL result.
      * @param bool $enabled Whether SQL should remove duplicate selected rows before limiting.
      * @return static This query with its distinct selection policy updated.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     public function distinct(bool $enabled = true): static
     {
+        $this->assertMutable();
         $this->query->distinct($enabled);
         return $this;
     }
@@ -377,9 +395,11 @@ abstract class Query
      * use distinct() with a root-only selection or an application-specific query instead.
      * @param bool $enabled Whether limited reads need Doctrine's collection-join pagination strategy.
      * @return static This query; unlimited exports still execute without an identifier window.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     public function withCollectionPagination(bool $enabled = true): static
     {
+        $this->assertMutable();
         $this->joinsCollection = $enabled;
         return $this;
     }
@@ -388,9 +408,11 @@ abstract class Query
      * @param int|null $limit Nonnegative limit, or null to clear it.
      * @return static This concrete query.
      * @throws InvalidArgumentException If the limit is negative.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     public function limit(?int $limit): static
     {
+        $this->assertMutable();
         if ($limit !== null && $limit < 0) {
             throw new InvalidArgumentException('A query limit cannot be negative.');
         }
@@ -401,10 +423,11 @@ abstract class Query
     /** Begin or replace one named OR group without accepting arbitrary operator strings.
      * @param string $name Stable domain-search group name.
      * @return void
-     * @throws LogicException If groups are nested or the name is empty.
+     * @throws LogicException If groups are nested, the name is empty, or a child prevents edits.
      */
     protected function beginOrGroup(string $name): void
     {
+        $this->assertMutable();
         if ($name === '' || $this->activeGroup !== null) {
             throw new LogicException('OR groups need a nonempty name and cannot be nested.');
         }
@@ -421,10 +444,11 @@ abstract class Query
 
     /** Finish the current OR group and immediately update Doctrine's WHERE expression.
      * @return void
-     * @throws LogicException If no group is open.
+     * @throws LogicException If no group is open or a child prevents edits.
      */
     protected function endOrGroup(): void
     {
+        $this->assertMutable();
         if ($this->activeGroup === null) {
             throw new LogicException('No OR group is open.');
         }
@@ -443,9 +467,11 @@ abstract class Query
      * @param string $type Registered DBAL binding type.
      * @return void
      * @throws InvalidArgumentException If the complete operand is invalid for the comparison.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     protected function addFilter(string $field, mixed $value, \BackedEnum $comparison, string $type): void
     {
+        $this->assertMutable();
         $comparison = Comparison::from($comparison->value);
         if (($comparison === Comparison::LIKE || $comparison === Comparison::NOT_LIKE) && !is_string($value)) {
             throw new InvalidArgumentException('LIKE and NOT_LIKE require string patterns.');
@@ -509,9 +535,11 @@ abstract class Query
      * @param string|Andx|Orx|ExpressionComparison|Func $condition Complete nonempty DQL predicate.
      * @return void
      * @throws InvalidArgumentException If the supplied predicate is empty or contains only whitespace.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     protected function appendCondition(string|Andx|Orx|ExpressionComparison|Func $condition): void
     {
+        $this->assertMutable();
         $condition = (string) $condition;
         if (trim($condition) === '') { throw new InvalidArgumentException('A custom DQL condition cannot be empty.'); }
         if ($this->activeGroup !== null) {
@@ -530,15 +558,195 @@ abstract class Query
      * @param mixed $value Scalar, homogeneous list, immutable date, or another value accepted by the explicit type.
      * @param string|ParameterType|ArrayParameterType $type Registered DBAL conversion name or native scalar/list binding enum.
      * @return string Unique DQL placeholder, including its leading colon, for use in the appended predicate.
+     * @throws LogicException If a child is closed or another child scope is unfinished.
      */
     protected function bindValue(mixed $value, string|ParameterType|ArrayParameterType $type): string
     {
-        $name = 'commonorm_'.$this->parameterNumber++;
+        $this->assertMutable();
+        do {
+            $name = $this->parameterPrefix.$this->parameterNumber++;
+        } while ($this->query->getParameter($name) !== null);
+        $this->registerParameter($name, $value, $type);
+        return ':'.$name;
+    }
+
+    /** Register one fresh binding with the current condition owner, including imported child values.
+     * @param string $name Collision-checked placeholder name without its leading colon.
+     * @param mixed $value Value accepted by the explicit Doctrine binding type.
+     * @param string|ParameterType|ArrayParameterType $type Mapped conversion name or native binding enum.
+     * @return void
+     */
+    private function registerParameter(string $name, mixed $value, string|ParameterType|ArrayParameterType $type): void
+    {
         $this->query->setParameter($name, $value, $type);
         if ($this->activeGroup !== null) {
             $this->groupParameters[$this->activeGroup][] = $name;
         }
-        return ':'.$name;
+    }
+
+    /** Open a freshly constructed, generated child subtype on this query's own manager.
+     * No database metadata or rows are loaded. Alias and binding namespaces are assigned before
+     * callers add filters. Constructors that already changed the child query are rejected so their
+     * conditions cannot be silently discarded or left pointing at its former root alias.
+     * @param Query<object> $child New generated child subtype, extending its concrete entity query.
+     * @param string $association Mapped owning child association that points to this model.
+     * @param string $parentIdentifier Generated DQL expression for this parent's complete single identifier.
+     * @return void
+     * @throws LogicException If a child is already open or the supplied child is not a fresh query.
+     */
+    protected function beginChildQuery(Query $child, string $association, string $parentIdentifier): void
+    {
+        $this->assertMutable();
+        if ($child->entityManager !== $this->entityManager || $child->relatedContext !== null
+            || $child->conditions !== [] || $child->groups !== [] || $child->query->getParameters()->count() !== 0
+            || $child->query->getDQL() !== 'SELECT e FROM '.$child::modelClass().' e'
+            || $child->query->getMaxResults() !== null || $child->query->getFirstResult() !== 0
+            || $child->query->getHints() !== [] || $child->joinsCollection) {
+            throw new LogicException('Child query constructors must leave a fresh query; apply filters after use...Query().');
+        }
+        $child->rootAlias = $this->reserveChildAlias();
+        $child->parameterPrefix = $child->rootAlias.'_';
+        $child->query->select($child->rootAlias)->resetDQLPart('from');
+        $child->query->from($child::modelClass(), $child->rootAlias);
+        $child->relatedContext = new RelatedQueryContext($this, $association, $parentIdentifier);
+        $this->openChildQuery = $child;
+    }
+
+    /** Select the predicate mode without executing SQL or finishing the child scope.
+     * @param bool $negated True for NOT EXISTS, false for EXISTS; the last selection wins.
+     * @return void
+     * @throws LogicException If this is not an open child scope or it has an unfinished child.
+     */
+    protected function setChildQueryMode(bool $negated): void
+    {
+        $this->assertMutable();
+        if ($this->relatedContext === null) { throw new LogicException('Existence modes require a child opened by use...Query().'); }
+        $this->relatedContext->negated = $negated;
+    }
+
+    /** Capture a complete correlated subquery and transfer its bindings to the parent's active owner.
+     * Correlation is appended outside the child's complete WHERE expression so a child OR condition
+     * cannot escape the relationship restriction. Copies of the builder and Parameter objects keep
+     * the captured predicate independent of retained child builders and completed parent clones.
+     * @return void
+     * @throws LogicException If mode/completion, query shape, aliases, or parameter ownership is invalid.
+     */
+    protected function finishChildQuery(): void
+    {
+        $this->assertMutable();
+        $context = $this->relatedContext;
+        if ($context === null || $context->negated === null || $this->activeGroup !== null) {
+            throw new LogicException('Finish child OR groups and select asExists() or asNotExists() before end().');
+        }
+        $parent = $context->parent;
+        $roots = $this->query->getDQLPart('from');
+        $selections = $this->query->getDQLPart('select');
+        if ($parent->openChildQuery !== $this || !str_starts_with($this->query->getDQL(), 'SELECT ')
+            || count($roots) !== 1 || !$roots[0] instanceof From || $roots[0]->getFrom() !== static::modelClass()
+            || $roots[0]->getAlias() !== $this->rootAlias || $roots[0]->getIndexBy() !== null
+            || count($selections) !== 1 || $selections[0]->getParts() !== [$this->rootAlias]
+            || $this->query->getMaxResults() !== null || $this->query->getFirstResult() !== 0
+            || $this->query->getDQLPart('orderBy') !== [] || $this->query->getDQLPart('groupBy') !== []
+            || $this->query->getDQLPart('having') !== null || $this->query->getDQLPart('distinct')
+            || $this->query->getHints() !== [] || $this->joinsCollection) {
+            throw new LogicException('Child predicates require an unbounded root-only SELECT without ordering, grouping, DISTINCT, indexing, or hints.');
+        }
+        foreach ($this->query->getParameters() as $parameter) {
+            if ($parent->query->getParameter($parameter->getName()) !== null) {
+                throw new LogicException('A child parameter collides with an existing parent binding.');
+            }
+        }
+        $this->rememberChildAliases($this->queryAliases(), $this->rootAlias);
+        $subquery = clone $this->query;
+        $subquery->select('1')->andWhere('IDENTITY('.$this->rootAlias.'.'.$context->association.') = '.$context->parentIdentifier);
+        $predicate = $parent->query->expr()->exists($subquery->getDQL());
+        if ($context->negated) { $predicate = $parent->query->expr()->not($predicate); }
+
+        // Validation above leaves the parent untouched on failure. Import every child binding into
+        // the current group before appending its single predicate; group replacement owns them all.
+        $parent->openChildQuery = null;
+        foreach ($this->query->getParameters() as $parameter) {
+            $parent->registerParameter((string) $parameter->getName(), $parameter->getValue(), $parameter->getType());
+        }
+        $parent->appendCondition($predicate);
+        $context->closed = true;
+    }
+
+    /** Allocate a globally distinct alias within this complete parent/subquery tree.
+     * @return string Reserved generated alias, also used as the child's binding namespace.
+     */
+    private function reserveChildAlias(): string
+    {
+        if ($this->relatedContext !== null) { return $this->relatedContext->parent->reserveChildAlias(); }
+        do {
+            $alias = 'commonorm_child_'.$this->childQueryNumber++;
+            $occupied = isset($this->childAliases[strtolower($alias)]);
+            $scope = $this;
+            while ($scope !== null) {
+                foreach ($scope->queryAliases() as $existing) {
+                    if (strtolower($existing) === strtolower($alias)) { $occupied = true; }
+                }
+                $scope = $scope->openChildQuery;
+            }
+        } while ($occupied);
+        $this->childAliases[strtolower($alias)] = $alias;
+        return $alias;
+    }
+
+    /** Reserve child joins after checking earlier scopes and all currently open ancestor builders.
+     * @param list<string> $aliases Child root and join aliases supplied by Doctrine.
+     * @param string $ownerAlias Child root that owns these names.
+     * @return void
+     * @throws LogicException If another scope already owns one of these DQL aliases.
+     */
+    private function rememberChildAliases(array $aliases, string $ownerAlias): void
+    {
+        if ($this->relatedContext !== null) {
+            $this->relatedContext->parent->rememberChildAliases($aliases, $ownerAlias);
+        } else {
+            $seen = [];
+            foreach ($aliases as $alias) {
+                if (isset($seen[strtolower($alias)])) { throw new LogicException('A child DQL alias collides with another query scope.'); }
+                $seen[strtolower($alias)] = true;
+                $owner = $this->childAliases[strtolower($alias)] ?? null;
+                if ($owner !== null && $owner !== $ownerAlias) { throw new LogicException('A child DQL alias collides with another query scope.'); }
+                $scope = $this;
+                while ($scope !== null) {
+                    if ($scope->rootAlias !== $ownerAlias) {
+                        foreach ($scope->queryAliases() as $existing) {
+                            if (strtolower($existing) === strtolower($alias)) { throw new LogicException('A child DQL alias collides with another query scope.'); }
+                        }
+                    }
+                    $scope = $scope->openChildQuery;
+                }
+            }
+            foreach ($aliases as $alias) { $this->childAliases[strtolower($alias)] = $ownerAlias; }
+        }
+    }
+
+    /** Read aliases from current FROM/JOIN parts, excluding Doctrine's stale reset-join alias cache.
+     * Doctrine keeps getAllAliases() entries after resetDQLPart('join'). Actual DQL parts determine
+     * whether a name still occupies a scope, including after a rejected child predicate is corrected.
+     * @return list<string> Current root and join aliases in builder order.
+     */
+    private function queryAliases(): array
+    {
+        $aliases = $this->query->getRootAliases();
+        foreach ($this->query->getDQLPart('join') as $joins) {
+            foreach ($joins as $join) { $aliases[] = $join->getAlias(); }
+        }
+        return $aliases;
+    }
+
+    /** Keep closed snapshots fixed and prevent parent edits from changing an open child's owner.
+     * @return void
+     * @throws LogicException If this child is closed or another child must be finished first.
+     */
+    protected function assertMutable(): void
+    {
+        if ($this->relatedContext?->closed || $this->openChildQuery !== null) {
+            throw new LogicException('Finish the open child before changing its parent; a closed child cannot be reused.');
+        }
     }
 
     /** Rebuild only the WHERE expression while preserving joins, ordering, and bound parameters.
@@ -560,12 +768,18 @@ abstract class Query
 
     /** Reject execution of an incomplete search composition.
      * @return void
-     * @throws LogicException If a domain query forgot endOrGroup().
+     * @throws LogicException If a group/child is unfinished, this is a child scope, or aliases collide.
      */
-    private function assertGroupComplete(): void
+    protected function assertGroupComplete(): void
     {
         if ($this->activeGroup !== null) {
             throw new LogicException('Finish the active OR group before executing or cloning a query.');
+        }
+        if ($this->relatedContext !== null || $this->openChildQuery !== null) {
+            throw new LogicException('Finish child predicates with end() and execute or clone only the parent query.');
+        }
+        foreach ($this->queryAliases() as $alias) {
+            if (isset($this->childAliases[strtolower($alias)])) { throw new LogicException('A parent DQL alias collides with a captured child scope.'); }
         }
     }
 }

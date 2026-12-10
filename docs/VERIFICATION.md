@@ -325,3 +325,56 @@ Only explicitly opted-in unique `commonorm_test_...` MySQL databases were create
 and dropped. No consuming application source, configuration, or database was
 changed. These package checks do not establish application integration or
 production performance. Changes remain uncommitted.
+
+## Typed related-record EXISTS predicates, issue #12 (2026-12-09)
+
+Work started from clean revision `30d0612` in the existing checkout. The approved
+implementation is on `codex/related-exists`. The non-MySQL baseline passed before
+source changes.
+
+| Check | Result |
+| --- | --- |
+| Baseline, host PHP **8.6.0**, non-MySQL suite | **410 tests, 9,078 assertions; passed** |
+| Focused related-query contracts on PHP **8.5.13**, SQLite/MySQL, before final guard additions | **26 tests, 206 assertions; passed** |
+| Final full non-MySQL suite, PHP **8.6.0**, SQLite **3.54.1** | **426 tests, 9,195 assertions; passed** |
+| Final full Docker suite, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **670 tests, 21,585 assertions; no failures, 1 existing platform skip** |
+| All **55 PHP snippets** in the updated guides, parsed as programs or class members | **Passed on PHP 8.6.0 and 8.5.13** |
+| All **71 checked relative documentation links**, including heading targets | **Resolved** |
+| `git diff --check` | **Passed** |
+
+Installed query dependencies were Doctrine ORM **3.8.0**, DBAL **4.6.0**, and
+PHPUnit **12.5.48**. PHP 8.5 compatibility was tested on **8.5.13**. The full
+single-process suite initially exhausted the former **384M** test limit because
+PHP retains each fixture's uniquely namespaced generated classes. Generated child
+APIs enlarge those definitions. The package-test limit is now **512M**, with
+observed peaks of **235 MB** on the host and **412 MB** in Docker. Application
+memory settings are unchanged. The skip is the existing inherited
+`MySqlChildLookupTest::testTextKeysOnSqlite`: MySQL cannot use the fixture's TEXT
+primary/foreign keys without unsupported prefix definitions.
+
+Independent fixtures establish that a recent Email and an old Sms cannot satisfy
+an old-Email search on the same parent. Multiple matching children yield unique
+parents, with an ordinary second page executing exactly **2 SELECTs**: count and
+row selection. SQL and hydration observations establish no root collection join,
+row-selection DISTINCT, identifier-window SELECT, or child entity loading. These
+are fixture query counts, not production timings; MySQL execution plans determine
+timing benefits.
+
+The same behavioral expectations run on SQLite and opted-in MySQL. Coverage includes
+NOT EXISTS and empty child sets, root-column OR searches, child-local OR groups,
+enum ordinal/list and timestamp/list conversions, named-group replacement and
+clearing, independent parent clones, retained child snapshots, alias/parameter
+collisions, multiple associations, derived parent keys, composite child keys,
+nested self-relations, and invalid or unfinished scopes. Timestamp boundary
+fixtures respect the existing mapping's SQLite microseconds and MySQL whole
+seconds. No temporal storage behavior changed.
+
+Generated child types extend concrete application queries while keeping related
+mode/end methods off ordinary queries. Regeneration preserves concrete files and
+leaves a clean follow-up build check. Conflicting generated entry-point names and
+unowned child destinations fail before writes. Only completed parents execute or
+clone; invalid child shapes fail before SQL or parent parameter transfer.
+
+Only unique opted-in `commonorm_test_...` databases and the package's disposable
+Docker services were used. These checks do not establish consuming-application
+integration, publication, or deployment. Changes remain uncommitted.

@@ -11,6 +11,44 @@ use rizwanjiwan\commonorm\Types\TypeRegistry;
 /** Exercises failure boundaries that protect handwritten source and stored enum definitions. */
 class GenerationContractTest extends PackageTestCase
 {
+    /** Ambiguous relationship suffixes must not collide with another child model's short name.
+     * @return void
+     * @throws \Exception If independent mapping setup fails.
+     */
+    public function testChildMethodNameCollisionStopsBuildBeforeWrites(): void
+    {
+        mkdir($this->configuration->mappingDirectory, 0775, true);
+        $file = $this->generated('entities\\File');
+        $association = '<many-to-one field="file" target-entity="'.$file.'"><join-column name="file_id" referenced-column-name="id"/></many-to-one>';
+        $other = '<many-to-one field="otherFile" target-entity="'.$file.'"><join-column name="other_file_id" referenced-column-name="id"/></many-to-one>';
+        $definitions = ['File' => '', 'Communication' => $association.$other, 'CommunicationViaFile' => $association];
+        $template = file_get_contents(__DIR__.'/Fixtures/references/entity.xml.tpl');
+        foreach ($definitions as $name => $content) {
+            $xml = str_replace(['NAMESPACE', 'MODEL', 'TABLE', 'CONTENT'], [$this->configuration->namespace, $name, strtolower($name), '<id name="id" type="integer"/>'.$content], $template);
+            file_put_contents($this->configuration->mappingDirectory.'/'.str_replace('\\', '.', $this->generated('entities\\'.$name)).'.dcm.xml', $xml);
+        }
+        try { (new Generator($this->configuration))->build(); self::fail('Conflicting child entry points must not be emitted.'); }
+        catch (\InvalidArgumentException $exception) { self::assertStringContainsString('Child query method collision', $exception->getMessage()); }
+        self::assertDirectoryDoesNotExist($this->configuration->sourceDirectory);
+    }
+
+    /** The new generated child directory receives the same ownership protection as existing bases.
+     * @return void
+     * @throws \Exception If fixture setup fails.
+     */
+    public function testUnownedChildQueryStopsBuildBeforeWrites(): void
+    {
+        (new PropelImporter($this->configuration))->import(__DIR__.'/Fixtures/propel/reference.schema.xml', $this->configuration);
+        $directory = $this->configuration->sourceDirectory.'/query/child';
+        mkdir($directory, 0775, true);
+        $path = $directory.'/UserChildQuery.php';
+        file_put_contents($path, '<?php /* application source */');
+        try { (new Generator($this->configuration))->build(); self::fail('An unowned child destination must be preserved.'); }
+        catch (\RuntimeException $exception) { self::assertStringContainsString('unowned', $exception->getMessage()); }
+        self::assertSame('<?php /* application source */', file_get_contents($path));
+        self::assertDirectoryDoesNotExist($this->configuration->sourceDirectory.'/entities');
+    }
+
     /** An unowned base destination must stop the build before other generated files are written.
      * @return void
      * @throws \Exception If fixture setup fails.

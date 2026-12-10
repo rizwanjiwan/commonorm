@@ -64,6 +64,17 @@ Generated filters and custom single comparisons use `addFilter()`. For compound 
 
 Direct Doctrine builder WHERE edits are not tracked there: a subsequent generated filter or completed group rebuilds WHERE and can discard those edits. Separately owned DQL and native SQL can live in concrete repositories using the existing manager/connection. Native SQL has explicit result mapping and managed-state considerations; there is no general raw SQL condition API on generated queries. See the [query guide](QUERIES.md) for supported patterns and limits.
 
+Generated `query/child/<Model>ChildQuery` classes extend each concrete application query and add
+only `asExists()`, `asNotExists()`, and `end()`. Parent `use...Query()` methods derive their
+relationships from the child's owning XML association. No inverse collection mapping is needed.
+The runtime's internal typed `RelatedQueryContext` fixes the parent, relationship, and identifier
+expression while the child selects its mode. Generated filters use an assigned root alias;
+separate child namespaces permit transferring typed parameters without rewriting DQL. `end()`
+captures a correlated Doctrine subquery and gives all its bindings to the parent's current named
+group or ordinary AND conditions. Parent edits wait for an open child; completed children cannot
+be reused. Only completed parent queries execute or clone. The ordinary query API retains its
+existing boolean `exists()` and does not expose child mode/completion methods.
+
 Generated repositories extend the shared repository and return concrete queries. Doctrine supplies and caches the repository instances; there is no parallel repository cache. Common save/remove operations check the mapped model before flushing. A normal flush writes the manager's pending unit of work, including other managed changes.
 
 `EntityInterface` declares static `getRepository()` with an optional manager. Generated entity bases use covariant concrete repository return types. Query `delete()` selects matched models, calls ORM removal, and flushes once, preserving lifecycle behavior and database restrictions. It returns the selected root count rather than a database cascade count.

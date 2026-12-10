@@ -118,6 +118,29 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `getCreated('Y-m-d')` | `getCreated()?->format('Y-m-d')` at the presentation boundary |
 | `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
 | Repeated child queries for many authorized owners | Generated child repository `findByOwnerIds($ids)` and retained `ChildLookup` lists |
+| Join children only to test for a matching row, then recover unique parents | Parent `useChildQuery()->asExists()->...->end()` with all same-child restrictions inside that scope |
+| Exclude parents with matching children | Parent `useChildQuery()->asNotExists()->...->end()` |
+
+For related-record predicates, replace the illustrative `Child` with the actual child model name.
+The generated method comes from its owning association; no inverse parent collection is needed.
+If one child type has multiple associations to that parent, use the generated association-specific
+name, such as `useCommunicationViaSourceFileQuery()`.
+
+After upgrading, run `vendor/bin/commonorm build` and `vendor/bin/commonorm build --check`.
+The new `query/child/<Model>ChildQuery.php` files extend concrete query classes and are generated,
+replaceable output. Concrete queries remain preserved and must be extendable, with no conflicting
+mode/end methods. Keep query constructors fresh and apply filters after opening a child. Review
+custom methods reused in child scopes: replace hardcoded root `e` expressions with
+`$this->rootAlias`, and use the assigned child join aliases for joined predicates.
+
+Choose `asExists()` or `asNotExists()` explicitly, add all restrictions that must match one child,
+and call `end(): void` before continuing with the retained parent. Replacing/clearing a named
+parent OR group removes its child bindings; completed parent clones remain independent. Child
+scopes reject limits, ordering, fetch selections, and execution. Remove root DISTINCT/collection
+pagination only after confirming no other join still multiplies roots. A supported ordinary page
+uses two SELECTs; MySQL timing still depends on the execution plan. This API change requires no
+schema migration by itself. See [related-record predicates](QUERIES.md#related-record-exists-and-not-exists)
+for complete examples and supported shapes.
 
 Generated repository `findPk()` delegates to Doctrine's inherited `find()` and returns the concrete entity or `null`. Integer keys accept `int`, string/GUID keys accept `string`, and BIGINT accepts `int|string` without casting numeric strings. A single association-derived key accepts its root scalar type, including supported derived chains. An unmanaged existing key loads from the database; subsequent lookups in the same manager reuse the object without another SELECT. Missing rows return `null` and are not separately cached.
 

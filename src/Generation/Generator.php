@@ -47,6 +47,7 @@ class Generator
             $name = $model->shortName();
             $generated[$root.'/entities/base/'.$name.'Base.php'] = $this->entity($model);
             $generated[$root.'/query/base/'.$name.'QueryBase.php'] = $this->query($model);
+            $generated[$root.'/query/child/'.$name.'ChildQuery.php'] = $this->childQuery($model);
             $generated[$root.'/repositories/base/'.$name.'RepositoryBase.php'] = $this->repository($model);
             foreach (['entities' => $name, 'query' => $name.'Query', 'repositories' => $name.'Repository'] as $directory => $class) {
                 $editable[$root.'/'.$directory.'/'.$class.'.php'] = $this->header($namespace.'\\'.$directory, false)
@@ -169,10 +170,10 @@ class Generator
         return $code;
     }
 
-    /** Generate per-column filter/order methods and named relationship joins.
+    /** Generate alias-aware column methods, relationship joins, and typed child-scope entry points.
      * @param Model $model Model being queried.
      * @return string Complete generated query base.
-     * @throws InvalidArgumentException If a relationship points to an unsupported identifier.
+     * @throws InvalidArgumentException If a relationship points to an unsupported identifier or generated names collide.
      */
     private function query(Model $model): string
     {
@@ -180,28 +181,91 @@ class Generator
         $name = $model->shortName();
         $code = $this->header($namespace.'\\query\\base')
             .'use '.$namespace.'\\Comparison;'."\n".'use '.$namespace.'\\SortDirection;'."\n\n"
-            .'/** Explicit typed query methods for '.$name.'.'."\n * Inherits exists(): one scalar SELECT without loading entities or changing this query.\n * Inherits deleteBulk(): limited identifier-only deletion; requires empty or explicitly accepted stale managed state.\n * Bulk deletion bypasses ORM events, removal cascades, and implicit version checks.\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
+            .'/** Explicit typed query methods for '.$name.'.'."\n * Inherits exists(): one scalar SELECT without loading entities or changing this query.\n * Related use...Query() methods return generated child subtypes; select a mode and end() before parent execution.\n * Inherits deleteBulk(): limited identifier-only deletion; requires empty or explicitly accepted stale managed state.\n * Bulk deletion bypasses ORM events, removal cascades, and implicit version checks.\n * @extends \\rizwanjiwan\\commonorm\\Query\\Query<\\".$model->class.">\n */\n"
             .'class '.$name.'QueryBase extends \\rizwanjiwan\\commonorm\\Query\\Query'."\n{\n"
             .'    /** Declare the concrete mapped entity.'."\n     * @return class-string<\\".$model->class."> Entity class.\n     */\n"
             .'    protected static function modelClass(): string'."\n    {\n        return \\".$model->class."::class;\n    }\n";
-        foreach ($model->fields as $field) { $code .= $this->queryField($field, 'e.'.$field->name); }
+        foreach ($model->fields as $field) { $code .= $this->queryField($field, '$this->rootAlias.'.var_export('.'.$field->name, true)); }
         foreach ($model->associations as $association) {
             $target = $this->targetField($association);
             $field = new Field($association->scalarName, $association->column, $target->type, $association->nullable);
-            $code .= $this->queryField($field, 'IDENTITY(e.'.$association->name.')');
+            $code .= $this->queryField($field, "'IDENTITY('.\$this->rootAlias.".var_export('.'.$association->name.')', true));
             $method = ucfirst($association->name);
             $alias = 'related_'.$association->name;
-            $code .= '    /** Join '.$association->name.'; fetch=true also hydrates it to avoid per-row reads.'."\n     * @param bool \$fetch Whether to select the related entity.\n     * @return static This query.\n     */\n"
-                .'    public function join'.$method.'(bool $fetch = false): static'."\n    {\n        if (!in_array(".var_export($alias, true).', $this->query->getAllAliases(), true)) {'."\n            \$this->query->leftJoin(".var_export('e.'.$association->name, true).', '.var_export($alias, true).");\n        }\n        if (\$fetch) {\n            \$this->query->addSelect(".var_export($alias, true).");\n        }\n        return \$this;\n    }\n"
+            $code .= '    /** Join '.$association->name.'; fetch=true also hydrates it to avoid per-row reads.'."\n     * @param bool \$fetch Whether to select the related entity; child predicates reject fetch selections at end().\n     * @return static This query.\n     * @throws \\LogicException If a child is closed or another child scope is unfinished.\n     */\n"
+                .'    public function join'.$method.'(bool $fetch = false): static'."\n    {\n        \$this->assertMutable();\n        \$alias = \$this->rootAlias === 'e' ? ".var_export($alias, true).' : $this->rootAlias.'.var_export('_'.$alias, true).";\n        if (!in_array(\$alias, \$this->query->getAllAliases(), true)) {\n            \$this->query->leftJoin(\$this->rootAlias.".var_export('.'.$association->name, true).", \$alias);\n        }\n        if (\$fetch) {\n            \$this->query->addSelect(\$alias);\n        }\n        return \$this;\n    }\n"
                 .'    /** Filter through an authorized related model.'."\n     * @param \\".$association->target.'|null $value Related model.'."\n     * @return static This query.\n     * @throws \\InvalidArgumentException If a non-null related model has no identifier.\n     */\n"
                 .'    public function filterBy'.$method.'(?\\'.$association->target.' $value): static'."\n    {\n        \$id = \$value?->get".ucfirst($target->name)."();\n        if (\$value !== null && \$id === null) {\n            throw new \\InvalidArgumentException('Related filters require a persisted identifier.');\n        }\n        return \$this->filterBy".ucfirst($association->scalarName)."(\$id);\n    }\n";
+        }
+        $parentIdentifier = '';
+        foreach ($model->fields as $field) {
+            if ($field->identifier) { $parentIdentifier = '$this->rootAlias.'.var_export('.'.$field->name, true); }
+        }
+        foreach ($model->associations as $association) {
+            if ($association->identifier) { $parentIdentifier = "'IDENTITY('.\$this->rootAlias.".var_export('.'.$association->name.')', true); }
+        }
+        $methods = [];
+        foreach ($this->models as $child) {
+            $associations = [];
+            foreach ($child->associations as $association) {
+                if ($association->target === $model->class) { $associations[] = $association; }
+            }
+            foreach ($associations as $association) {
+                $method = 'use'.$child->shortName().(count($associations) > 1 ? 'Via'.ucfirst($association->name) : '').'Query';
+                if (isset($methods[strtolower($method)])) { throw new InvalidArgumentException('Child query method collision in '.$model->class.'.'.$method.'.'); }
+                $methods[strtolower($method)] = true;
+                $childClass = '\\'.$namespace.'\\query\\child\\'.$child->shortName().'ChildQuery';
+                $code .= '    /** Open '.$child->shortName().' predicates correlated through its '.$association->name.' association.'."\n"
+                    .'     * Select asExists() or asNotExists(), add child filters, then call end(); no SQL runs here.'."\n"
+                    .'     * @return '.$childClass.' New child scope inheriting the concrete application query.'."\n"
+                    .'     * @throws \\LogicException If another child is unfinished or its constructor changes the query.'."\n"
+                    .'     */'."\n"
+                    .'    public function '.$method.'(): '.$childClass."\n    {\n"
+                    .'        $this->assertMutable();'."\n"
+                    .'        $child = new '.$childClass."(\$this->entityManager);\n"
+                    .'        $this->beginChildQuery($child, '.var_export($association->name, true).', '.$parentIdentifier.");\n        return \$child;\n    }\n";
+            }
         }
         return $code."}\n";
     }
 
+    /** Generate related-only operations on a subtype of the application's concrete entity query.
+     * Keeping these three public methods here preserves the ordinary query API while allowing
+     * generated filters and alias-aware application methods to compose inside the child scope.
+     * @param Model $model Entity whose concrete query is extended.
+     * @return string Replaceable generated child query source with complete public contracts.
+     */
+    private function childQuery(Model $model): string
+    {
+        $namespace = $this->configuration->namespace;
+        $name = $model->shortName();
+        return $this->header($namespace.'\\query\\child')
+            .'/** Related-record predicate scope for '.$name.'; obtain it through a parent use...Query() method.'."\n"
+            .' * Inherits generated filters and concrete application methods. No terminal read/write operation is allowed.'."\n"
+            .' * Select a mode explicitly, then end() once to capture the predicate on its parent.'."\n */\n"
+            .'class '.$name.'ChildQuery extends \\'.$namespace.'\\query\\'.$name.'Query'."\n{\n"
+            .'    /** Require at least one child satisfying this complete scope; execution remains on the parent.'."\n"
+            .'     * @return static This open child scope; a later mode selection replaces this choice.'."\n"
+            .'     * @throws \\LogicException If this is not an open child scope or another child is unfinished.'."\n"
+            .'     */'."\n    public function asExists(): static\n    {\n        \$this->setChildQueryMode(false);\n        return \$this;\n    }\n"
+            .'    /** Require no child satisfying this complete scope, including parents with no children.'."\n"
+            .'     * @return static This open child scope; a later mode selection replaces this choice.'."\n"
+            .'     * @throws \\LogicException If this is not an open child scope or another child is unfinished.'."\n"
+            .'     */'."\n    public function asNotExists(): static\n    {\n        \$this->setChildQueryMode(true);\n        return \$this;\n    }\n"
+            .'    /** Attach the completed predicate and typed bindings to the parent without executing SQL.'."\n"
+            .'     * @return void Continue filtering or executing the retained parent query.'."\n"
+            .'     * @throws \\LogicException If the mode is missing, a scope is unfinished/closed, or its shape/ownership is unsupported.'."\n"
+            .'     */'."\n    public function end(): void\n    {\n        \$this->finishChildQuery();\n    }\n"
+            .'    /** Forbid executing or cloning this subtype, including standalone construction without a parent.'."\n"
+            .'     * @return void Never returns; only the completed parent may execute or clone.'."\n"
+            .'     * @throws \\LogicException Always; this subtype only builds related-record predicates.'."\n"
+            .'     */'."\n    protected function assertGroupComplete(): void\n    {\n"
+            ."        throw new \\LogicException('Execute or clone the parent after end(); child query scopes cannot execute or clone.');\n    }\n}\n";
+    }
+
     /** Render the two explicit query operations for one scalar expression.
      * @param Field $field Public scalar contract.
-     * @param string $expression Generated DQL field or IDENTITY expression.
+     * @param string $expression PHP source rendering an alias-aware DQL field or IDENTITY expression.
      * @return string Filter and order method source.
      */
     private function queryField(Field $field, string $expression): string
@@ -216,10 +280,10 @@ class Generator
             default => 'true',
         };
         $listCheck = $scalar === 'array' ? '' : "        if (is_array(\$value)) {\n            foreach (\$value as \$item) {\n                if (!(".$validation.")) {\n                    throw new \\InvalidArgumentException('Invalid list value for ".$field->column.".');\n                }\n            }\n        }\n";
-        return '    /** Add a bound comparison for '.$field->column.' immediately.'."\n     * @param ".$scalar.'|list<'.$scalar.'>|null $value Scalar, homogeneous IN/NOT_IN list, or null.'."\n     * @param Comparison \$comparison Closed comparison operator.\n     * @return static This query.\n     * @throws \\InvalidArgumentException If values do not match the comparison.\n     */\n"
-            .'    public function filterBy'.$method.'('.$type.' $value, Comparison $comparison = Comparison::EQUAL): static'."\n    {\n".$listCheck.'        $this->addFilter('.var_export($expression, true).', $value, $comparison, '.var_export($field->type, true).");\n        return \$this;\n    }\n"
-            .'    /** Add ordering by '.$field->column.'; later order methods add tie-breakers.'."\n     * @param SortDirection \$direction Closed sort direction.\n     * @return static This query.\n     */\n"
-            .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->query->addOrderBy(".var_export($expression, true).", \$direction->value);\n        return \$this;\n    }\n";
+        return '    /** Add a bound comparison for '.$field->column.' immediately.'."\n     * @param ".$scalar.'|list<'.$scalar.'>|null $value Scalar, homogeneous IN/NOT_IN list, or null.'."\n     * @param Comparison \$comparison Closed comparison operator.\n     * @return static This query.\n     * @throws \\InvalidArgumentException If values do not match the comparison.\n     * @throws \\LogicException If a child is closed or another child scope is unfinished.\n     */\n"
+            .'    public function filterBy'.$method.'('.$type.' $value, Comparison $comparison = Comparison::EQUAL): static'."\n    {\n".$listCheck.'        $this->addFilter('.$expression.', $value, $comparison, '.var_export($field->type, true).");\n        return \$this;\n    }\n"
+            .'    /** Add ordering by '.$field->column.'; later order methods add tie-breakers.'."\n     * @param SortDirection \$direction Closed sort direction.\n     * @return static This query; child predicates reject ordering at end().\n     * @throws \\LogicException If a child is closed or another child scope is unfinished.\n     */\n"
+            .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->assertMutable();\n        \$this->query->addOrderBy(".$expression.", \$direction->value);\n        return \$this;\n    }\n";
     }
 
     /** Generate typed queries, primary-key/child lookups, and native MySQL/SQLite composite-generated-key inserts.

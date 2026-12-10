@@ -62,6 +62,22 @@ Generated model properties are explicitly declared and typed. The concrete entit
     `findPks()`. Rebuild bases and review handwritten method conflicts. See
     [batch lookups](QUERIES.md#batch-primary-key-lookups).
 
+19. When filtering parents by matching children, use the generated parent
+    `useChildQuery()` method, choose `asExists()` or `asNotExists()`, apply all
+    same-child restrictions, and call the universal `end(): void`. Continue with
+    the retained parent. The returned generated subtype, such as
+    `CommunicationChildQuery`, extends the concrete child query; ordinary queries
+    do not expose mode/end methods.
+    Finish open children before parent edits, execution, or cloning. Use the
+    association-specific method when several child associations target that
+    parent. No inverse collection or root collection join is required, and
+    matching children do not multiply roots. Bindings follow the parent's active
+    named-group ownership. Custom methods reused inside a child must use
+    `$this->rootAlias` and the assigned join aliases. Rebuild `query/child/` output
+    with bases after upgrading; keep concrete queries extendable. Child scopes
+    reject ordering, limits, fetch selections, and terminal execution. See
+    [related predicates](QUERIES.md#related-record-exists-and-not-exists).
+
 ## Enums, dates, and defaults
 
 Enum labels are public scalar constants on generated entity bases. Each column also has an ordered `..._VALUES` list and `..._TYPE` identifier. Preserve the exact original order and stored ordinals. Never substitute physical column-name constants for public enum values.

@@ -3,6 +3,7 @@
     <testsuites><testsuite name="commonorm"><directory>tests</directory></testsuite></testsuites>
     <source><include><directory>src</directory></include></source>
     <!-- Each native schema test loads uniquely namespaced generated classes retained until process exit.
-         Allow the full SQLite/MySQL suite to share one process; application memory settings are separate. -->
-    <php><ini name="memory_limit" value="384M"/></php>
+         Explicit child-query APIs enlarge these retained definitions. Allow the full SQLite/MySQL
+         suite to share one process; application memory settings are separate. -->
+    <php><ini name="memory_limit" value="512M"/></php>
 </phpunit>

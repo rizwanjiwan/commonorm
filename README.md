@@ -69,6 +69,7 @@ vendor/bin/commonorm build --check
 | `entities/base/UserBase.php` | Generated fields, accessors, column/enum constants, typed repository lookup |
 | `entities/User.php` | Created once; application/domain behavior |
 | `query/base/UserQueryBase.php` | Generated named filters, ordering, relationship joins |
+| `query/child/UserChildQuery.php` | Generated related-record scope extending the concrete query; adds mode selection and `end()` |
 | `query/UserQuery.php` | Created once; application searches composed from base methods |
 | `repositories/base/UserRepositoryBase.php` | Generated concrete query entry point and supported key handling |
 | `repositories/UserRepository.php` | Created once; application persistence operations |
@@ -121,6 +122,14 @@ Queries build Doctrine expressions as methods are chained. Available comparisons
 Chained filters combine with AND. Concrete query methods can combine generated filters in protected named OR groups, expressing searches such as `active AND (name matches OR email matches)`. Named groups are replaceable and cannot be opened inside each other. For compound predicates such as `(A AND B) OR (C AND D)`, use Doctrine's expression builder with protected `bindValue()` and `appendCondition()`. These conditions and their bindings participate in normal chaining, replacement, and cloning. Specialized single comparisons can use protected `addFilter()`. Native SQL belongs in a concrete repository using its existing manager connection; there is no `whereSql()` API. Direct builder WHERE changes can be discarded by later generated filters.
 
 Read the [query guide](docs/QUERIES.md) for complete examples of AND/OR composition, all comparisons, custom DQL/SQL, joins, ordering, result methods, pagination, limits, and cloning.
+
+Related-record searches use generated child scopes: when `Communication` maps a `file` association,
+`$files->useCommunicationQuery()->asExists()->filterByType($type)->end()` adds one complete EXISTS
+predicate to the retained file query. Use `asNotExists()` with the same universal `end()` for
+absence. All child filters apply to one row, and matching children do not duplicate parents or
+require inverse collections. The generated child subtype extends the concrete application query;
+related-only methods stay off ordinary queries. See [related predicates](docs/QUERIES.md#related-record-exists-and-not-exists)
+for typed return values, alias-aware custom methods, OR groups, and regeneration requirements.
 
 Repository instances come from Doctrine's existing repository cache. `EntityInterface` requires static `getRepository()`; generated entities supply a concrete repository return type. Entities do not carry a manager and have no instance `save()` or `delete()`. Query `delete()` removes matching entities through Doctrine and flushes once, returning the selected model count. Repository and query flushes also flush other pending changes in that manager's unit of work, following normal Doctrine behavior.
 

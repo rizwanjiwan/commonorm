@@ -714,7 +714,7 @@ $posts = PostQuery::create($manager)
 
 `filterByUser($user)` uses the model's identifier; a non-null model with no identifier is rejected. `filterByUserId($id)` filters the same relationship through its scalar identifier. `filterByUser(null)` performs a null relationship check. Neither form supplies application authorization or proves that an arbitrary identifier exists.
 
-`joinUser()` adds a LEFT JOIN. `joinUser(true)` also selects the related entity so accessing it need not cause one additional read per result. Joining alone does not filter to a particular user and does not generate an inner join. Repeated calls reuse that generated join. The generator supports the owning single-column associations described in the schema guide; it does not generate inverse collections, `useUserQuery()`, or a complete relationship traversal API.
+`joinUser()` adds a LEFT JOIN. `joinUser(true)` also selects the related entity so accessing it need not cause one additional read per result. Joining alone does not filter to a particular user and does not generate an inner join. Repeated calls reuse that generated join. The generator supports the owning single-column associations described in the schema guide. It does not generate inverse collections or a general join-traversal `useUserQuery()` for this owning side. For related-record existence in the inverse direction, it supplies `UserQuery::usePostQuery()` as described below.
 
 ### Joins that multiply root rows
 
@@ -730,6 +730,121 @@ $export = $query->find(); // Still unlimited; roots are hydrated once each.
 ```
 
 `withCollectionPagination()` uses Doctrine ORM's `OffsetPaginator` and `Window` for limited entity reads, including `findOne()`, and its root count for pagination. `exists()` instead uses one scalar SELECT over distinct root identifiers and never invokes that paginator. A concrete query may set the protected `$joinsCollection` flag when adding a known multiplying join. `withCollectionPagination(false)` restores direct SQL limits. Collection pagination can require additional identifier-selection SQL. Its entity-loading path requires a single-column root identifier; Doctrine's collection paginator does not support composite roots. For composite roots, prefer `distinct()` with a root-only selection or write a specialized repository query. Ordering by child values can be ambiguous; define and test the intended root order in the application.
+
+## Related-record EXISTS and NOT EXISTS
+
+Use a child scope when the question is whether a matching related row exists. For example, if
+`Communication` has a mapped owning `file` association, generation adds
+`FileQuery::useCommunicationQuery()`. `File` needs no inverse communication collection.
+
+```php
+$files = FileQuery::create($manager)->filterByTenantId($authorizedTenantId);
+
+$files->useCommunicationQuery()
+    ->asExists()
+    ->filterByType(Communication::TYPE_EMAIL)
+    ->filterByCreated($cutoff, Comparison::LESS_THAN)
+    ->end();
+
+$page = $files->orderById()->paginate(1, 10);
+```
+
+The example assumes those fields and enum labels exist in the application's mappings. Both
+restrictions apply to **one communication**. A recent Email and an old Sms on the same file do
+not satisfy the search. Several matching communications still yield one file. This adds a
+correlated Doctrine subquery, not a root collection join, and loads no child entities.
+
+The returned type is a generated `query\child\CommunicationChildQuery`, extending the concrete
+`query\CommunicationQuery`. It inherits generated filters and application query methods. Ordinary
+`CommunicationQuery` objects do not gain the related-only public methods:
+
+| Method on the returned child | Behavior |
+| --- | --- |
+| `asExists(): static` | Select EXISTS: require at least one matching child |
+| `asNotExists(): static` | Select NOT EXISTS: require no matching child, including an empty child set |
+| `end(): void` | Capture the completed predicate and its typed bindings on the parent |
+
+Choose a mode explicitly before `end()`. Mode selection can precede or follow filters; the last
+selection wins. These methods execute no SQL. Continue with the retained parent after `end()`;
+it returns void. The existing root `exists(): bool` still executes one scalar SELECT.
+
+Child scopes can nest; finish the innermost scope first. Each parent waits for its open child
+before accepting more filters, group changes, or another child. Executing or cloning an unfinished
+parent, executing/cloning a child, closing twice, and changing a closed child throw `LogicException`.
+A missing mode can be corrected on the same open scope before calling `end()` again.
+
+Child predicates reject limits, offsets, ordering, fetch selections, DISTINCT, collection
+pagination, grouping, indexing, and query hints at `end()`. These query features cannot be carried
+into this EXISTS contract without changing or discarding their meaning. Normal nonfetch joins
+remain available inside the child. An unrestricted child scope means any related row for EXISTS,
+or no related rows for NOT EXISTS. A nullable, unassociated child cannot match an unrelated parent.
+An empty child `IN` list matches no children; NOT EXISTS over that scope therefore includes every
+otherwise matching parent.
+
+### Replaceable searches and custom child methods
+
+A completed child predicate belongs to the parent's current named OR group, or to its ordinary
+AND conditions when no group is open. Open and close that parent group around the complete child
+scope. For example, a concrete `FileQuery` can combine a core-column search with an email search:
+
+```php
+/** Match a core-column pattern or an older email; replace this complete search on each call.
+ * @param string $pattern Complete LIKE pattern validated by the application.
+ * @param DateTimeImmutable $cutoff Exclusive email creation cutoff.
+ * @return static This query with the named search replaced.
+ * @throws \LogicException If another group or child scope is unfinished.
+ * @throws \InvalidArgumentException If a generated comparison is invalid.
+ */
+public function filterByCoreOrInactiveEmail(string $pattern, DateTimeImmutable $cutoff): static
+{
+    $this->beginOrGroup('core_or_inactive_email');
+    $this->filterByName($pattern, Comparison::LIKE);
+    $this->useCommunicationQuery()->asExists()
+        ->filterByType(Communication::TYPE_EMAIL)
+        ->filterByCreated($cutoff, Comparison::LESS_THAN)
+        ->end();
+    $this->endOrGroup();
+    return $this;
+}
+```
+
+Use the application's normal imports for `DateTimeImmutable`, `Comparison`, and `Communication`.
+Ordinary root filters work before or after this complete method. Replacing or clearing the named
+group removes all of its child bindings while retaining unrelated conditions and parameters.
+Completed parent clones have independent parameter objects and named groups. Retained closed
+child builders cannot change the captured predicate. Mapped enum and immutable date conversions
+remain attached to each imported parameter.
+
+Timestamp precision follows the mapped type: `commonorm_timestamp` retains SQLite microseconds
+and uses whole-second MySQL TIMESTAMP values. Related predicates do not change that storage contract.
+
+Custom query methods reused inside a child must use protected `$this->rootAlias` for root DQL
+expressions, such as `$this->rootAlias.'.created'`. Hardcoded `e` refers to the outer root and can
+match the wrong scope. Generated joins retain `related_<association>` on ordinary queries and
+use `<child-root>_related_<association>` inside child scopes. Use those assigned aliases for custom
+joined expressions. Keep expressions developer-owned and caller values parameter-bound through
+`addFilter()` or `bindValue()`/`appendCondition()`. Child query constructors must leave a fresh
+query; apply restrictions through methods after `use...Query()`.
+
+### Relationship names, regeneration, and query cost
+
+If one child type has several associations to the same parent type, generation adds the association
+to each name: for example, `useCommunicationViaSourceFileQuery()` and
+`useCommunicationViaDestinationFileQuery()`. There is no ambiguous `useCommunicationQuery()` for
+that pair. A generated method-name collision fails the build before files are written.
+
+Run `vendor/bin/commonorm build` and `vendor/bin/commonorm build --check` after upgrading. The
+`query/child/` files are generated and replaced; concrete query files remain application-owned.
+Concrete queries must remain extendable, preserve the normal manager constructor contract, and
+avoid conflicting `asExists()`, `asNotExists()`, or `end()` definitions. Existing owning,
+single-column relationships are supported, including association-derived parent identifiers and
+composite child identifiers. Composite parent foreign keys remain outside the supported mapping
+contract. No database migration is required solely to generate this PHP API.
+
+EXISTS predicates do not enable collection pagination or require DISTINCT. An ordinary supported
+nonempty page uses a count SELECT followed by a row SELECT, even with several matching children.
+Existing count/pagination limits still apply to other query shapes. Actual MySQL timing depends
+on indexes, data, and the execution plan; package query-count fixtures are not production timings.
 
 ## Deleting query results
 
@@ -824,7 +939,7 @@ For example, add this method to the concrete `UserQuery` above:
  */
 public function filterByEmailCaseInsensitive(string $email): static
 {
-    $this->addFilter('LOWER(e.email)', strtolower($email), Comparison::EQUAL, \Doctrine\DBAL\Types\Types::STRING);
+    $this->addFilter('LOWER('.$this->rootAlias.'.email)', strtolower($email), Comparison::EQUAL, \Doctrine\DBAL\Types\Types::STRING);
 
     return $this;
 }
@@ -982,5 +1097,6 @@ For native writes, use DBAL's `executeStatement()` with bound values. Such write
 5. Physical `COL_...` constants are for database identifiers; DQL uses mapped property expressions. Public enum constants are values. Keep those roles separate.
 6. A fetch join improves related-object loading but does not authorize access or supply an owner filter. A reference object does not prove an identifier exists.
 7. Pagination, count, and first-result helpers work on clones. Query assignment does not clone, and a clone still shares its manager. Reset or replace request/job scope at the application boundary.
+8. Related child scopes require an explicit `asExists()`/`asNotExists()` choice and one `end()`. Execute the retained parent. Custom methods reused in a child must use its assigned aliases.
 
 See the [AI integration guide](AI-INTEGRATION.md) for repository-wide usage rules and the [migration guide](MIGRATING-FROM-PROPEL.md#5-port-handwritten-behavior) when porting existing callers.

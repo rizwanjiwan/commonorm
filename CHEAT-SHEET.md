@@ -170,6 +170,36 @@ authorization in application queries, rebuild bases, and review conflicting
 `findBy...Ids()` methods. See [child batches](docs/QUERIES.md#batch-child-lookups)
 for exact types, limits, collations, and collection boundaries.
 
+### Related rows: EXISTS and NOT EXISTS
+
+When `Communication` maps an owning `file` association, query files without joining or loading
+their communication collection:
+
+```php
+$files = FileQuery::create($manager);
+$files->useCommunicationQuery()
+    ->asExists() // Use asNotExists() to require no matching communications.
+    ->filterByType(Communication::TYPE_EMAIL)
+    ->filterByCreated($cutoff, Comparison::LESS_THAN)
+    ->end();
+$page = $files->orderById()->paginate(1, 10);
+```
+
+The example assumes these fields and enum labels exist. All child filters must match one row;
+several matching children still produce one parent. Choose a mode explicitly and close the scope
+with `end(): void`, then continue using the retained parent. Opening, choosing a mode, and ending
+execute no SQL. NOT EXISTS includes parents with no children. A normal nonempty page uses count
+plus row selection without collection pagination.
+
+The returned generated `CommunicationChildQuery` extends the concrete `CommunicationQuery`;
+related-only methods stay off ordinary queries. Rebuild bases and generated `query/child/` files
+after upgrading. Concrete queries must be extendable. Custom methods reused in a child must use
+`$this->rootAlias` instead of hardcoding `e`. Child scopes reject terminal reads/writes, limits,
+ordering, and fetch selections; execute the completed parent. Multiple associations from the same
+child type use explicit names such as `useCommunicationViaSourceFileQuery()`. See
+[related-record predicates](docs/QUERIES.md#related-record-exists-and-not-exists) for grouping,
+cloning, supported shapes, and migration details.
+
 ### 1.5 Check whether a matching row exists
 
 ```php
