@@ -21,6 +21,7 @@ use Doctrine\ORM\Query\Parameter;
 use Doctrine\ORM\Query\Lexer;
 use Doctrine\ORM\Query\TokenType;
 use Doctrine\ORM\QueryBuilder;
+use Doctrine\ORM\Tools\Pagination\CountWalker;
 use Doctrine\ORM\Tools\Pagination\OffsetPaginator;
 use Doctrine\ORM\Tools\Pagination\Window;
 use InvalidArgumentException;
@@ -486,8 +487,9 @@ abstract class Query
     }
 
     /** Count matching root identities in the database independently of ordering, offset, or limit.
-     * Doctrine's output walker counts complete scalar and owning-association composite identifiers
-     * without loading models or transferring identifier lists to PHP. Filters, joins, typed bindings,
+     * Ordinary single-root entity queries with scalar keys use Doctrine's direct COUNT(*). Queries
+     * with joins, grouping, inheritance, custom selections/hints, or composite/association keys retain
+     * its output walker, without loading models or transferring identifier lists to PHP. Filters, typed bindings,
      * and completed named groups remain on the execution clone. Ordering-only bindings are removed
      * with ordering; bindings still used by predicates are retained. Custom GROUP BY/HAVING queries use
      * Doctrine's grouped-result count. Composite-root collection entity pagination remains unsupported.
@@ -500,6 +502,26 @@ abstract class Query
         $copy = clone $this;
         $copy->query->setFirstResult(0)->setMaxResults(null);
         $copy->removeOrdering();
+        $metadata = $this->entityManager->getClassMetadata(static::modelClass());
+        $roots = $copy->query->getDQLPart('from');
+        $selections = $copy->query->getDQLPart('select');
+        $identifiers = $metadata->getIdentifierFieldNames();
+        // Without multiplying joins or inheritance, each selected root is exactly one physical row.
+        // Keep unfamiliar shapes on Doctrine's established wrapper instead of guessing their totals.
+        if (!$copy->joinsCollection && str_starts_with($copy->query->getDQL(), 'SELECT ')
+            && count($roots) === 1 && $roots[0] instanceof From
+            && $roots[0]->getFrom() === static::modelClass() && $roots[0]->getAlias() === $copy->rootAlias
+            && $roots[0]->getIndexBy() === null && count($selections) === 1
+            && $selections[0]->getParts() === [$copy->rootAlias]
+            && $copy->query->getDQLPart('join') === [] && $copy->query->getDQLPart('groupBy') === []
+            && $copy->query->getDQLPart('having') === null && $copy->query->getHints() === []
+            && $metadata->isInheritanceTypeNone() && count($identifiers) === 1
+            && $metadata->hasField($identifiers[0])) {
+            // DISTINCT on a single aggregate row is redundant, including when the source requests it.
+            $copy->query->distinct(false);
+            $copy->query->setHint(CountWalker::HINT_DISTINCT, false);
+            return (new OffsetPaginator($copy->joinsCollection, useOutputWalkers: false))->getTotalCount($copy->query);
+        }
         return (new OffsetPaginator($this->joinsCollection))->getTotalCount($copy->query);
     }
 

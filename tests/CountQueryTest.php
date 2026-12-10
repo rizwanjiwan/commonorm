@@ -38,12 +38,12 @@ class CountQueryTest extends PackageTestCase
         $manager = $this->buildFixture();
         $class = $this->generated('query\\'.$model.'Query');
         $query = $class::create($manager);
-        $this->assertScalarCount($query, 0);
+        $this->assertScalarCount($query, 0, $model === 'Owner');
         $this->seedRows($manager);
-        $this->assertScalarCount($query, $expected);
+        $this->assertScalarCount($query, $expected, $model === 'Owner');
         if ($model === 'AuditRecord') { $query->filterByDetails('Absent'); }
         else { $query->filterByLabel('Absent'); }
-        $this->assertScalarCount($query, 0);
+        $this->assertScalarCount($query, 0, $model === 'Owner');
 
         // Confirm that the observer used below detects ordinary hydration on this same mapping.
         $loads = new LoadObserver();
@@ -67,6 +67,60 @@ class CountQueryTest extends PackageTestCase
         yield 'association composite' => ['Note', 3];
         yield 'nested association composite' => ['DerivedNote', 3];
         yield 'native generated composite' => ['AuditRecord', 3];
+    }
+
+    /** Simple filtered counts ignore bounds and DISTINCT while preserving typed and ordering-only bindings.
+     * @return void
+     * @throws \Exception If fixture setup, count execution, or pagination fails.
+     */
+    public function testSimpleFilteredCountAndPaginationPreserveSource(): void
+    {
+        $manager = $this->buildFixture();
+        $this->seedRows($manager);
+        $class = $this->generated('query\\OwnerQuery');
+        $comparison = $this->generated('Comparison');
+        $query = $class::create($manager)->filterByLabel('Absent', $comparison::NOT_EQUAL)
+            ->filterById([17, 22], $comparison::IN)->distinct()->limit(0);
+        $builder = $this->builder($query);
+        $builder->addOrderBy('CASE WHEN e.label = :priority THEN 0 ELSE 1 END', 'ASC')
+            ->setParameter('priority', 'Second owner', Types::STRING)->setFirstResult(8);
+        $this->assertScalarCount($query, 2, true);
+        $copy = clone $query;
+        $copy->filterByLabel('First owner');
+        $this->assertScalarCount($copy, 1, true);
+        $this->assertScalarCount($query, 2, true);
+        $page = $query->paginate(2, 1);
+        self::assertSame(2, $page->getTotal());
+        self::assertSame(2, $page->getLastPage());
+        self::assertCount(1, $page->getResults());
+        self::assertSame('First owner', $page->getResults()[0]->getLabel());
+        self::assertSame(8, $builder->getFirstResult());
+        self::assertSame(0, $builder->getMaxResults());
+        self::assertSame([], $query->find());
+    }
+
+    /** Scalar keys alone must not bypass the wrapper for custom selections, hints, grouping, or joins.
+     * @return void
+     * @throws \Exception If setup or either counting strategy fails.
+     */
+    public function testSingleScalarKeyComplexShapesRetainWrapper(): void
+    {
+        $manager = $this->buildFixture();
+        $this->seedRows($manager);
+        $class = $this->generated('query\\OwnerQuery');
+        $joined = $class::create($manager)->limit(1);
+        $this->builder($joined)->innerJoin($this->generated('entities\\Pair'), 'peer', 'WITH', 'peer.owner = e')->addSelect('peer');
+        $this->assertScalarCount($joined, 2);
+        $hinted = $class::create($manager);
+        $this->builder($hinted)->setHint(\Doctrine\ORM\Query::HINT_READ_ONLY, true);
+        $this->assertScalarCount($hinted, 2);
+        $selected = $class::create($manager);
+        $this->builder($selected)->addSelect('e.label AS HIDDEN labelOrder');
+        $this->assertScalarCount($selected, 2);
+        $grouped = $class::create($manager);
+        $this->builder($grouped)->groupBy('e')->having('COUNT(e.id) >= :minimum')->setParameter('minimum', 1, Types::INTEGER);
+        $this->assertScalarCount($grouped, 2);
+        $this->assertScalarCount($class::create($manager)->withCollectionPagination(), 2);
     }
 
     /** Repeated values in either key position must still identify different root models.
@@ -275,10 +329,11 @@ class CountQueryTest extends PackageTestCase
     /** Require one outer COUNT SELECT, no entity loads, and identical source state after execution.
      * @param Query<object> $query Completed generated fixture query.
      * @param int $expected Count established by the fixture rows and predicates.
+     * @param bool $direct Whether SQL must count the table directly instead of using a derived table.
      * @return void
      * @throws \Exception If count execution or parameter conversion fails.
      */
-    private function assertScalarCount(Query $query, int $expected): void
+    private function assertScalarCount(Query $query, int $expected, bool $direct = false): void
     {
         $manager = $this->project->getDefaultManager();
         $manager->clear();
@@ -301,7 +356,12 @@ class CountQueryTest extends PackageTestCase
                 if (isset($record->context['sql'])) { $statements[] = $record->context['sql']; }
             }
             self::assertCount(1, $statements, 'A count must execute exactly one database statement.');
-            self::assertMatchesRegularExpression('/^SELECT\s+COUNT\s*\(\s*\*\s*\)\s+AS\s+\w+\s+FROM\s*\(/i', $statements[0], 'Only the scalar database count may cross the result boundary.');
+            if ($direct) {
+                self::assertMatchesRegularExpression('/^SELECT\s+COUNT\s*\(\s*\*\s*\)\s+AS\s+\w+\s+FROM\s+count_owner\b/i', $statements[0]);
+                self::assertStringNotContainsString('DISTINCT', strtoupper($statements[0]));
+            } else {
+                self::assertMatchesRegularExpression('/^SELECT\s+COUNT\s*\(\s*\*\s*\)\s+AS\s+\w+\s+FROM\s*\(/i', $statements[0], 'Complex shapes must retain the scalar wrapper.');
+            }
             self::assertDoesNotMatchRegularExpression('/\b(?:ORDER BY|LIMIT|OFFSET)\b/i', $statements[0]);
             self::assertSame($dql, $builder->getDQL());
             self::assertSame($offset, $builder->getFirstResult());
