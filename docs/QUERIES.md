@@ -37,6 +37,53 @@ Each `create()` or repository `query()` call starts an independent query. `getDe
 
 The following snippets assume the imports and manager above unless a full class is shown.
 
+## Look up a primary key
+
+Use the generated repository `findPk()` when the complete lookup is one primary-key value:
+
+```php
+$repository = User::getRepository($manager);
+$user = $repository->findPk(42); // User|null
+```
+
+The generated method delegates directly to Doctrine's inherited `find()` using this repository's manager. An existing key with no managed instance loads from the database. Repeated lookups reuse that manager's instance without another SELECT. A missing row returns `null`; repeated misses still consult the database. Inherited `find()` remains available unchanged.
+
+The input follows the mapped identifier's PHP type. Common declarations are:
+
+| Identifier | `findPk()` parameter |
+| --- | --- |
+| Integer, SMALLINT, or commonorm TINYINT | `int $id` |
+| String or GUID | `string $id` |
+| BIGINT | `int\|string $id` |
+| Single association-derived identifier | The root identifier's scalar PHP type, including through supported association chains |
+
+The return type is always the concrete nullable entity, such as `?User`. BIGINT numeric strings pass through without casting, including unsigned MySQL values above `PHP_INT_MAX`. Pass the actual scalar value for a derived key, rather than a related model or an identifier array. Normal PHP parameter type checks apply; use a strict PHP caller when scalar coercion must be rejected.
+
+Managed state belongs to the manager, not to a separate repository cache. `findPk()` does not flush pending writes, refresh loaded data, or recheck the database for an already managed instance:
+
+```php
+$user = $repository->findPk(42);
+if ($user !== null) {
+    $user->setName('Pending edit');
+    $again = $repository->findPk(42); // Same object, including the unflushed name.
+}
+```
+
+An assigned-key entity that has been persisted but not flushed can also be returned before its row is inserted. A filtered query still evaluates its predicates against database rows, then reuses any matching managed object without refreshing its unflushed values. Clearing the manager releases managed instances and pending work; a subsequent lookup queries again. Explicitly injected managers keep separate objects and repositories. Replacing the project's manager affects new default lookups; retained repositories continue using their original manager. See [manager lifecycle](#manager-lifecycle).
+
+`findPk()` has no tenant, authorization, state, or date predicates. Keep those restrictions in a filtered query:
+
+```php
+$user = $repository->query()
+    ->filterById($userId)
+    ->filterByIsDeleted(User::IS_DELETED_FALSE)
+    ->findOne();
+```
+
+Do not replace that query with `findPk($userId)` when the deletion restriction is required. No query method is silently rewritten to use this lookup.
+
+Composite-key models do not receive `findPk()`, including models with one generated component or an association as part of a composite key. Use inherited `find()` with the complete Doctrine identifier, or a query filtering every key component. Updating the package requires `vendor/bin/commonorm build` followed by `vendor/bin/commonorm build --check` to refresh and verify existing bases. Rebuilding preserves concrete entity, query, and repository files; review any application method already named `findPk()` for compatibility with the generated signature.
+
 ## Comparisons and values
 
 Equality is the default. Pass the generated comparison enum to change it:

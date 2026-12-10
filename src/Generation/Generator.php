@@ -221,11 +221,14 @@ class Generator
             .'    public function orderBy'.$method.'(SortDirection $direction = SortDirection::ASC): static'."\n    {\n        \$this->query->addOrderBy(".var_export($expression, true).", \$direction->value);\n        return \$this;\n    }\n";
     }
 
-    /** Generate the typed query entry point and the native MySQL/SQLite composite-generated-key insert.
+    /** Generate typed queries, single-key lookups, and native MySQL/SQLite composite-generated-key inserts.
+     * Single scalar or association-derived identifiers use Doctrine's managed-entity lookup.
+     * Composite identifiers have no findPk() method because every key component is required.
      * A fresh model is inserted through the owning manager's connection because ORM cannot generate
      * part of a composite identifier. Schema preparation supplies the native identity column.
      * @param Model $model Mapped model.
      * @return string Concrete repository base source.
+     * @throws InvalidArgumentException If an identifier's scalar type or association target is unsupported.
      */
     private function repository(Model $model): string
     {
@@ -238,12 +241,27 @@ class Generator
             .'    /** Start a new concrete query using this repository\'s manager.'."\n     * @return ".$queryClass." Independent query.\n     */\n"
             .'    public function query(): '.$queryClass."\n    {\n        return new ".$queryClass."(\$this->entityManager);\n    }\n";
         $ids = 0;
+        $identifier = null;
         $generated = null;
         foreach ($model->fields as $field) {
-            if ($field->identifier) { $ids++; }
+            if ($field->identifier) { $ids++; $identifier = $field; }
             if ($field->generated) { $generated = $field; }
         }
-        foreach ($model->associations as $association) { if ($association->identifier) { $ids++; } }
+        foreach ($model->associations as $association) {
+            if ($association->identifier) { $ids++; $identifier = $this->targetField($association); }
+        }
+        if ($ids === 1 && $identifier !== null) {
+            $type = $identifier->phpType();
+            $code .= '    /** Find by the complete primary key using this repository\'s manager.'."\n"
+                .'     * Reuses managed instances and their unflushed state. This lookup does not apply'."\n"
+                .'     * query predicates, flush pending writes, or refresh an already managed model.'."\n"
+                .'     * @param '.$type.' $id Complete primary key; derived identifiers use the root scalar value.'."\n"
+                .'     * @return \\'.$model->class.'|null Managed model, or null when no row is found.'."\n"
+                .'     * @throws \\TypeError If the identifier does not match the generated PHP type.'."\n"
+                .'     * @throws \\Exception If Doctrine cannot resolve the mapping or execute the lookup.'."\n"
+                .'     */'."\n"
+                .'    public function findPk('.$type.' $id): ?\\'.$model->class."\n    {\n        return parent::find(\$id);\n    }\n";
+        }
         if ($ids > 1 && $generated !== null) {
             $columns = [];
             $getters = [];

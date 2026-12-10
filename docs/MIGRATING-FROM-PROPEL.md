@@ -106,6 +106,7 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | --- | --- |
 | `$user->save()` | `User::getRepository($manager)->save($user)` |
 | `$user->delete()` | `User::getRepository($manager)->remove($user)` |
+| `UserQuery::create()->findPk($id)`, or a plain `filterById($id)->findOne()` | `User::getRepository($manager)->findPk($id)` for a single complete key with no additional predicates |
 | `UserQuery::create()->filterByEmail($email)->delete()` | Same typed query shape; selects models and removes through Doctrine, then flushes once |
 | Bounded cleanup that needs no ORM hooks/cascades | `UserQuery::create($cleanupManager)->filterByEmail($email)->orderById()->limit(500)->deleteBulk()` |
 | `UserQuery::create()->filterByEmail($email)->exists()` | Same typed query shape; one scalar SELECT with no entity loading or `postLoad` event |
@@ -114,6 +115,12 @@ Generated bases supply mechanical data access. Port domain behavior into concret
 | `Criteria::DESC` | Generated project `SortDirection::DESC` |
 | `getCreated('Y-m-d')` | `getCreated()?->format('Y-m-d')` at the presentation boundary |
 | `$owner->getChildren()` | Child query filtered by the authorized owner, with explicit ordering |
+
+Generated repository `findPk()` delegates to Doctrine's inherited `find()` and returns the concrete entity or `null`. Integer keys accept `int`, string/GUID keys accept `string`, and BIGINT accepts `int|string` without casting numeric strings. A single association-derived key accepts its root scalar type, including supported derived chains. An unmanaged existing key loads from the database; subsequent lookups in the same manager reuse the object without another SELECT. Missing rows return `null` and are not separately cached.
+
+Use this only for a plain complete-key lookup. Keep authorization, tenant, deletion/state, and date predicates in existing filtered queries; `findPk()` does not apply them. It also does not flush or refresh: managed objects retain unflushed changes, and persisted assigned-key objects can be returned before their rows are inserted. Filtered queries still execute against database state. Manager clearing and replacement retain their existing ownership rules. See [primary-key lookups](QUERIES.md#look-up-a-primary-key).
+
+Composite-key models receive no generated `findPk()`, including generated-component and mixed association keys. Retain inherited `find()` with every identifier component or a query filtering every component. After updating commonorm, run `vendor/bin/commonorm build` and `vendor/bin/commonorm build --check`. Rebuilds refresh repository bases and preserve concrete entity/query/repository files. Review any handwritten `findPk()` method against the new generated signature before loading rebuilt classes. No database migration is needed solely to add this PHP method.
 
 Use `exists()` for a boolean presence check. It retains criteria and typed bindings, overrides any existing limit (including zero), and leaves the source query unchanged. A concrete query's offset still applies: ordinary joins skip SQL rows, while `distinct()` and collection pagination skip distinct roots. The check omits ordering only on its clone and bypasses the collection paginator. Earlier commonorm versions delegated to `findOne()` and could run `postLoad`; callers that need a loaded model or its load hooks must use `findOne()` or `requireOne()`. See [existence checks](QUERIES.md#ordering-and-results).
 

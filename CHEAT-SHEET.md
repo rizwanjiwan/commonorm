@@ -97,6 +97,25 @@ $savedUser = UserQuery::create($manager)->filterByEmail('ada@example.test')->fin
 Entities use repositories for saving and deleting. For more filters, ordering,
 pagination, and worker manager lifecycle, see [queries](docs/QUERIES.md).
 
+For a plain primary-key lookup, use the generated repository method:
+
+```php
+$repository = User::getRepository($manager);
+$byId = $repository->findPk($user->getId()); // User|null; reuses this manager's saved object.
+```
+
+`findPk()` delegates to Doctrine's `find()`. Its parameter is the mapped key's PHP
+type: integer keys use `int`, string/GUID keys use `string`, and BIGINT uses
+`int|string` without truncating numeric strings. Single derived keys accept the
+root scalar type. Missing rows return `null`; repeated managed lookups need no
+additional SQL and retain unflushed values. The method does not flush or refresh.
+
+Keep authorization, tenant, state, and date restrictions in filtered queries.
+Composite models have no `findPk()`; supply the complete key to inherited `find()`
+or filter every key component. After upgrading the package, run `build` and
+`build --check` to refresh bases while preserving concrete files. See
+[primary-key lookups](docs/QUERIES.md#look-up-a-primary-key) for the full behavior.
+
 ### 1.5 Check whether a matching row exists
 
 ```php
