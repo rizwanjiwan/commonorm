@@ -8,6 +8,7 @@ use Doctrine\ORM\Tools\Console\Command\SchemaTool\UpdateCommand;
 use Doctrine\ORM\Tools\SchemaTool;
 use rizwanjiwan\commonorm\Migration\SchemaProvider;
 use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
@@ -28,6 +29,18 @@ class UpdateSchemaCommand extends UpdateCommand
         $this->project = $project;
         $this->provider = $provider;
         parent::__construct($project);
+    }
+
+    /** Reject stale release artifacts before Doctrine opens a manager or discovers metadata.
+     * @param InputInterface $input Doctrine command options.
+     * @param OutputInterface $output Console output.
+     * @return int Native schema command status.
+     * @throws \Exception If artifact verification, metadata loading, or schema execution fails.
+     */
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        (new MappingManifest($this->project->configuration()))->assertFresh();
+        return parent::execute($input, $output);
     }
 
     /** Dump SQL by default; execute only with Doctrine's explicit force option.

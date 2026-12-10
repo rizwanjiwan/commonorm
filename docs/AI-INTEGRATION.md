@@ -28,6 +28,7 @@ Generated model properties are explicitly declared and typed. The concrete entit
 4. `Project::configuration()` returns the typed snapshot. Normal project loading uses commonpub's logger. For classes that log, declare a typed `$log` property, assign the supplied PSR logger in the constructor, and call it directly. Do not log credentials or row contents.
 5. `LOG_FILE` and `TMP_DIR` use commonpub's installed-class-relative path suffixes; `init` computes defaults. Preserve existing shared choices. Production metadata cache lives below shared `TMP_DIR`; `ENV=dev` or `test` uses memory caching.
 6. Keep list/help/init usable before models or a database exist. Keep build independent of the ORM database. Tests and embedding code may inject `Configuration` and a PSR logger without touching commonpub's process-wide state.
+7. Track the build-generated `commonorm-mappings.json` beside generated PHP. Production trusts this release artifact and does not hash XML inputs; deploy it with matching XML/classes/dependencies and run `build --check` before deployment. Migration and schema create/update/validate commands verify present artifacts without rewriting them. Projects without an artifact retain content-hashed caching. Doctrine metadata files remain host-local under `TMP_DIR`; see [runtime caching](RUNTIME-CACHE.md).
 
 ## Query and persistence rules
 

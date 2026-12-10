@@ -376,7 +376,8 @@ class MySqlTest extends PackageTestCase
 
     /** Frozen historical temporal shapes must match mappings without changing existing tables.
      * MySQL exposes both DATETIME and TIMESTAMP in one table. Requiredness adds no default.
-     * A deliberately incorrect editable mapping must produce drift and block baseline recording.
+     * A deliberately incorrect mapping must first fail artifact freshness. After rebuilding, its
+     * physical drift must still block baseline recording without changing the existing table.
      * @return void
      * @throws \Exception If import, native inspection, or the baseline safeguard fails unexpectedly.
      */
@@ -425,6 +426,13 @@ class MySqlTest extends PackageTestCase
             }
         }
         $document->save($mappingPath);
+        try {
+            $provider->getUpdateSql();
+            self::fail('Edited mappings must require a matching build before schema comparison.');
+        } catch (\LogicException $exception) {
+            self::assertStringContainsString('Run commonorm build', $exception->getMessage());
+        }
+        self::assertSame(0, $build->execute([]), $build->getDisplay());
         $this->project->beginJob();
         $sql = implode("\n", $provider->getUpdateSql());
         self::assertStringContainsString('required_datetime', $sql);

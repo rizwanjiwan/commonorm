@@ -1,132 +1,166 @@
 # Runtime mapping cache
 
-Production manager initialization reuses a validated summary across ordinary PHP-FPM
-requests. It no longer constructs every mapping model before consulting Doctrine's
-metadata cache. Public project, factory, configuration, and generated APIs stay the same.
+`commonorm build` generates `commonorm-mappings.json` beside the generated PHP under
+`COMMONORM_SOURCE_DIR` (normally `src/Database`). Track it in Git and deploy it with
+the matching XML, generated classes, and locked Composer dependencies. Production
+loads this portable summary without discovering or hashing XML files on every request.
 
-## What is cached
+## Generated release artifact
 
-1. A SHA-256 fingerprint of the project identity, validation dependencies, and mapping catalog/content.
-2. DBAL enum type names and their labels in the original ordinal order.
-3. Physical table names used by `OwnedTables`. Its migration-bookkeeping exception remains unchanged.
+The deterministic JSON contains:
 
-`EntityManagerFactory` owns the small loading path. `RuntimeMappingInformation` is an
-immutable typed record at the cache serialization boundary. There is no reusable cache
-service, second metadata driver, new dependency, or cached manager/connection/entity state.
+1. A generated-file ownership marker and explicit format/validation version.
+2. The PHP namespace and relative mapping/source directory settings.
+3. Installed CommonORM, Doctrine ORM, and DBAL versions and references.
+4. A fingerprint of those identities, sorted relative XML filenames and their contents,
+   and Doctrine's installed XSD contents.
+5. Validated enum definitions in original storage order and physical owned-table names.
 
-Symfony's existing `FilesystemAdapter` stores scalar summary payloads under
-`Config::getTmpDir()/commonorm-cache/commonorm_runtime`. Doctrine continues using
-`PhpFilesAdapter` under the same parent directory with a content-specific namespace.
-Both caches must remain available across requests on a worker host. Hosts can populate
-their own local caches; they do not need to share one cache over the network.
+There are no timestamps, absolute host paths, credentials, connection settings, entity
+instances, or database schema/version records. Identical releases generate identical
+bytes when moved between hosts or built with `ENV=dev`, `test`, or `prod`.
+`MappingManifest` owns the artifact boundary and returns the existing immutable
+`RuntimeMappingInformation`. Doctrine still owns metadata and the standard XML driver.
+No additional dependency, custom driver, or runtime configuration switch is required.
 
-## Cache lookup and invalidation
+Build validates the XML and generated PHP before publishing any files. The existing
+atomic writer protects application-owned destinations, preserves concrete PHP, and
+writes the manifest last. Unchanged artifacts are not rewritten. A before/after input
+fingerprint rejects mappings changed during generation. Publish a complete release;
+individual atomic writes do not make a live in-place application deployment atomic.
 
-Every initialization discovers and sorts the current `*.dcm.xml` filenames and hashes
-all mapping bytes. This still performs directory and file I/O. A warm lookup does not
-parse XML, validate it against the XSD, construct mapping models/fields/associations,
-or traverse those models. Fingerprinting also includes:
+## Build and deployment
 
-1. Project root, configured mapping directory, and PHP namespace.
-2. Installed CommonORM, Doctrine ORM, and DBAL versions/references from Composer.
-3. The contents of Doctrine's installed XSD.
-4. An explicit runtime-cache format/validation version in `EntityManagerFactory`.
+1. Install the release's locked dependencies and run `vendor/bin/commonorm build`.
+   Build needs neither generated classes nor an ORM database connection. Commit the
+   manifest with the generated bases and deploy both alongside the matching XML.
+2. Run `vendor/bin/commonorm build --check` against the final release before serving
+   traffic. It hashes and validates the current mappings and XSD and compares every
+   generated artifact, including JSON, without writing. Missing or stale output fails.
+3. Migration commands and schema create/update/validate commands check a present
+   manifest's identity and fingerprint before proceeding. Stale or invalid artifacts
+   fail with an instruction to run `commonorm build`; commands do not repair them.
+   Applying a database migration does not alter XML and does not regenerate artifacts.
+4. Use production environment settings and keep commonpub's resolved `TMP_DIR`
+   writable and stable across requests. Doctrine metadata stays in its normal local
+   `PhpFilesAdapter` under `TMP_DIR/commonorm-cache`; do not commit those cache files.
+5. Optionally run `vendor/bin/commonorm orm:info` on each deployed host with production
+   configuration and the worker's filesystem identity to populate Doctrine metadata.
+   This command loads all metadata using the standard XML driver and does not alter
+   application tables. Manager initialization can require a working configured database.
+6. Apply the application's normal PHP/OPcache worker restart procedure for changed
+   generated PHP. Old managers retain their existing identity maps until their normal
+   request/job boundary. Validate application behavior separately from package tests.
 
-Changing file contents, filenames, the file catalog, or any identity input selects a
-new summary and Doctrine metadata namespace immediately. Preserved mtimes, same-size
-edits, additions, deletions, and renames do not bypass invalidation. An empty catalog
-still fails. Identical reverted content can reuse its previously validated cache.
-When changing local summary extraction/validation rules without a new Composer
-reference, maintainers must increment `RUNTIME_CACHE_VERSION` or clear the runtime cache.
+Production trusts the release artifact for XML freshness. It checks the format and
+Composer/configuration identities, but deliberately does not reread XML or XSD bytes.
+An XML edit without rebuilding can therefore leave a production summary or metadata
+stale. A compatible old artifact is not proof that the files still match: deployment
+must run the check above. Never edit mappings in place while a release serves traffic.
+When changing extraction/validation rules without a new package reference, bump
+`MappingManifest::FORMAT_VERSION` as well as the legacy runtime cache version where
+those rules also affect its summary.
 
-On a miss, the existing `MappingReader` performs full XML/XSD and supported-feature
-validation. Enum registrations are validated before the summary is saved. A second
-fingerprint check rejects mappings changed during loading. Errors are not cached.
-Useful XML filenames, XSD messages, and existing semantic errors remain visible.
+The generated file is read-only during requests. Separate hosts can use the same
+tracked artifact while keeping independent runtime metadata caches. Absolute project
+roots remain part of metadata cache namespaces, so relocated projects do not reuse
+another deployment's local metadata. Rebuilding changed XML selects a new namespace;
+no cache purge is needed. Old namespaces are not automatically collected. Remove only
+an application's own obsolete caches during controlled maintenance.
 
-Enum registration still runs on every manager creation, including warm requests.
-DBAL's existing conflicting-type checks remain authoritative. Owned-table filtering
-uses the cached catalog. Doctrine's standard XML driver and its XSD validation remain
-enabled for metadata misses. Warming the runtime summary alone does not populate every
-Doctrine metadata entry; unused entities may still need their first metadata load later.
+## Development, older projects, and failures
 
-`ENV=dev` and `ENV=test` bypass the persistent summary and read/validate mappings on
-every initialization. Doctrine metadata remains in `ArrayAdapter` in those modes.
-Generation and schema preparation retain their direct `MappingReader` calls. CLI
-list/help/init remain lazy and need neither mappings nor an ORM connection.
+`ENV=dev` and `ENV=test` ignore the artifact and retain direct XML/XSD validation and
+in-memory metadata caching. They still generate the same portable artifact at build.
+Generation and schema preparation continue to use the existing `MappingReader`.
+CLI list/help/init remain lazy and need neither mappings nor an ORM connection.
 
-## Concurrency and failures
+Projects without the artifact retain the previous content-hashed production summary
+cache. Each factory creation discovers/sorts mappings and hashes XML/XSD contents,
+including root/namespace/directory and installed package identities. Cache hits skip
+CommonORM parsing and validation. Preserved mtimes, same-size edits, catalog changes,
+and invalid XML retain their previous invalidation/error behavior on this path.
+Symfony stores these summaries under `TMP_DIR/commonorm-cache/commonorm_runtime`.
 
-Symfony writes a temporary file and atomically renames it into place on the supported
-Mac/Linux deployment platforms. Concurrent cold requests may duplicate validation,
-but each publishes complete data for the same immutable content key. No lock service
-or new failure-retry mechanism is needed. Interrupted temporary files are not cache entries.
+Malformed, unreadable, or incompatible generated artifacts log a warning and fall
+back to that validated runtime path. Missing artifacts silently retain compatibility.
+Explicit migration/schema checks reject a present invalid artifact instead of using
+it. If corruption removed the ownership marker, remove the damaged generated JSON
+and rebuild; build will not overwrite an unmarked application-owned destination.
 
-Malformed, incomplete, or structurally incompatible entries are treated as misses and
-rebuilt. Symfony logs decoding/storage failures through the configured PSR logger;
-the factory logs summary hits/rebuilds at debug and invalid payloads/failed writes at
-warning. Cache write failure leaves the fully validated request usable and makes later
-requests validate again. There is no retry of a database write.
+Useful debug messages are:
 
-Deploy mappings and generated PHP as a complete release rather than editing live
-files individually. The before/after check detects changes during a cold read; it
-cannot provide an atomic snapshot of an application being edited concurrently. Existing
-requests and retained managers keep their normal request/job lifecycle.
+1. `Loaded the generated commonorm mapping manifest.` for the production fast path.
+2. `Reused the commonorm runtime mapping summary.` for a legacy content-cache hit.
+3. `Validated the commonorm runtime mapping summary.` for direct validation/rebuild.
 
-## Track upgrade
+Enum registration still checks DBAL's process-global conflict boundary on every
+creation. Owned-table filtering retains its migration-bookkeeping exception. Doctrine
+metadata misses still parse XML with its installed XSD. Neither path retries database
+writes or retains managers, connections, or entities in a persistent cache.
 
-1. Once this change is reviewed and separately published, replace Track's Composer pin
-   `7e838650f8efc9f8dbc930160d79db51a1e4dced` with that published revision and update its
-   lock file. There is no published revision for this uncommitted change yet.
-2. Deploy vendor files, mappings, and matching generated classes together. No CommonORM
-   API call, application configuration option, database migration, or generated-template
-   change is required by this cache fix.
-3. Keep the existing production environment selection and ensure PHP-FPM can read/write
-   the resolved commonpub temporary directory across requests. A request-private or
-   automatically emptied temporary directory prevents reuse.
-4. The first request validates and builds the summary. Optionally initialize the project
-   and load its metadata in the deployed release to warm both caches, using production
-   configuration, the worker's filesystem identity, and the same resolved temporary root.
-5. Mapping changes invalidate automatically; no per-deployment purge is required. Old
-   content-keyed summary and metadata files are not automatically collected. Remove old
-   cache directories during controlled maintenance when appropriate; the next request
-   rebuilds them. Never clear a shared parent containing another application's temp data.
-6. Apply the normal PHP deployment/OPcache worker restart procedure for changed PHP code,
-   particularly when timestamp checking is disabled. No special XML timestamp setting
-   is needed. Validate actual arrival, cookie-pixel, and tag endpoints after deployment;
-   the package benchmark does not establish production endpoint performance.
+## Verification and benchmark
 
-## Regression checks and benchmark
+`MappingManifestTest` covers deterministic and nonmutating builds, missing/unowned
+artifacts, root relocation, enum ordinals/table ownership, cold/warm Doctrine metadata,
+startup without a mapping directory, stale inputs, malformed/incompatible JSON,
+dev/test bypass, and rejection before database access by migration/schema commands.
+`RuntimeMappingCacheTest` retains cross-process coverage of legacy content caching,
+including catalog edits, corrupt entries, unavailable storage, and concurrency.
 
-`RuntimeMappingCacheTest` starts fresh PHP processes sharing only fixture files and a
-cache directory. It covers cross-request reuse, enum ordinals and conflicts, owned
-and unrelated tables, content edits with preserved timestamps, additions/deletions/
-renames, invalid XML/XSD/semantic mappings, root/directory/namespace isolation, corrupt
-entries, unavailable summary storage, development/test bypass, and concurrent creation.
-A warm process must leave CommonORM's `MappingReader` and `Mapping\Xml` unloaded.
-After explicit metadata requests, Doctrine's `FileDriver::classCache` must remain null,
-proving its XML loading path was also avoided. This is a test-only observation of the
-unmodified upstream driver, not a production driver replacement.
+Validation on December 10, 2026 passed the non-MySQL suite on native PHP 8.6.0
+(644 tests, 11,415 assertions) and the complete Docker suite on PHP 8.5.13 with
+MySQL 8.4.13 (1,041 tests, 25,336 assertions, one skipped test). These package tests
+do not establish consuming-application integration or production deployment.
 
-The reusable benchmark copies supplied mappings to a disposable project, generates
-independent classes, and uses SQLite `:memory:`. It never loads application config,
-connects to its database, or changes application files. For example:
+The benchmark copies supplied mappings into a disposable project, generates separate
+classes, and uses SQLite `:memory:`. It never reads application configuration or opens
+an application database:
 
 ```sh
-# Export the factory used by Track for a like-for-like baseline.
-git show 7e838650f8efc9f8dbc930160d79db51a1e4dced:src/Runtime/EntityManagerFactory.php > /tmp/commonorm-baseline-factory.php
-php tests/Fixtures/runtime-cache/benchmark.php /path/to/track/schema 'canlytics\track\database' 20 /tmp/commonorm-baseline-factory.php 0
+php tests/Fixtures/runtime-cache/benchmark.php /path/to/schema 'App\Database' 20
 ```
 
-Each sample starts a separate PHP process. Baseline/warm cases share a cache directory
-and have one unmeasured priming process. Each cold sample uses a new empty cache directory.
-CPU is user plus system time from `getrusage()`; elapsed time uses `hrtime()` around
-project construction and `getDefaultManager()`. Explicit metadata reads happen afterward
-to populate/check Doctrine's cache. PHP startup, autoload bootstrap, configuration loading,
-metadata-read time, database traffic, and full endpoints are outside the timed interval.
-The operating-system filesystem cache is not flushed.
+`content_warm` measures the fallback without a manifest and with warm runtime caches.
+`cold` uses a manifest with a fresh Doctrine cache; `warm` uses the manifest and warm
+Doctrine metadata. Each sample is a fresh PHP process; warm modes have one unmeasured
+priming sample. Optional fourth/fifth arguments select a baseline factory file and
+CLI OPcache setting. Results include CPU, elapsed time, and XML-reader observations.
 
-### Measurements on December 10, 2026
+Timings cover project construction and `getDefaultManager()`. PHP startup, autoload
+bootstrap, application configuration, and explicit metadata loads after that interval
+are excluded. The OS filesystem cache is not flushed. Standalone CLI processes do
+not model persistent PHP-FPM OPcache or complete application endpoints.
+
+### Generated-manifest measurements on December 10, 2026
+
+These runs used 60 mappings imported from the package's independent
+`tests/Fixtures/propel/reference.schema.xml` into a disposable input project. Each
+row is the mean of 30 fresh PHP processes. CLI OPcache and JIT were disabled;
+`opcache.file_cache` was empty, `validate_timestamps=1`, and `revalidate_freq=2`.
+The runtime dependencies were Doctrine ORM 3.8.0, DBAL 4.6.0, and Symfony Cache 8.2.0.
+
+| Runtime / environment | Factory/cache state | CPU ms | Elapsed ms |
+| --- | --- | ---: | ---: |
+| PHP 8.6.0, native macOS / Mac Studio | Content-hashed cache, warm | 10.64 | 10.85 |
+| PHP 8.6.0, same environment | Manifest, cold Doctrine cache | 9.00 | 9.02 |
+| PHP 8.6.0, same environment | Manifest, warm Doctrine cache | 8.81 | 8.82 |
+| PHP 8.5.13, Linux ARM64 / Docker Desktop on Mac Studio | Content-hashed cache, warm | 10.75 | 16.64 |
+| PHP 8.5.13, same environment | Manifest, cold Doctrine cache | 9.85 | 15.51 |
+| PHP 8.5.13, same environment | Manifest, warm Doctrine cache | 9.33 | 15.14 |
+
+CommonORM's XML reader stayed unloaded in every manifest sample. Explicit metadata
+requests after the timed interval loaded Doctrine XML in all 30 cold samples and
+none of the warm samples. Cold metadata parsing is therefore not included in the
+cold row's startup time. Warm initialization CPU fell about 17% natively and 13%
+in Docker in this sample. Filesystem behavior and concurrent host load affect wall
+time; these fixture results do not establish application or production performance.
+
+## Historical measurements before generated manifests
+
+These December 10, 2026 results describe the earlier content-hashed runtime cache,
+not the generated-manifest implementation. The “new factory” rows below refer to that
+earlier implementation; its cold requests still parsed XML during timed initialization.
 
 Temporary copies of Track's **91 mapping files** were used. The baseline factory was
 exported from its pinned revision `7e838650f8efc9f8dbc930160d79db51a1e4dced`;

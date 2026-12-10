@@ -11,7 +11,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/** Generates the explicit model API from standard Doctrine XML. */
+/** Generates the explicit model API and portable runtime summary from standard Doctrine XML. */
 class BuildCommand extends Command
 {
     private readonly Project $project;
@@ -27,7 +27,7 @@ class BuildCommand extends Command
      */
     protected function configure(): void
     {
-        $this->setDescription('Generate model/query/repository bases; preserve editable concrete classes.')
+        $this->setDescription('Generate model/query/repository bases and the mapping manifest; preserve concrete classes.')
             ->addOption('check', null, InputOption::VALUE_NONE, 'Fail if generated output is missing or stale; write nothing.');
     }
 

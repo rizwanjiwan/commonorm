@@ -7,6 +7,7 @@ namespace rizwanjiwan\commonorm\Migration;
 use Doctrine\Migrations\Configuration\Configuration;
 use Doctrine\Migrations\Configuration\Migration\ConfigurationLoader as DoctrineConfigurationLoader;
 use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 
 /** Lazy adapter for Doctrine's native migration configuration and generation services. */
 class ConfigurationLoader implements DoctrineConfigurationLoader
@@ -21,13 +22,15 @@ class ConfigurationLoader implements DoctrineConfigurationLoader
      */
     public function __construct(Project $project) { $this->project = $project; }
 
-    /** Configure native migration discovery, templates, and platform transaction behavior.
+    /** Check shipped mapping freshness before configuring native migration services.
+     * A stale generated artifact must fail before a connection or migration runner can write.
      * @return Configuration Doctrine Migrations configuration.
      * @throws \Exception If project configuration cannot be loaded.
      */
     public function getConfiguration(): Configuration
     {
         $project = $this->project->configuration();
+        (new MappingManifest($project))->assertFresh();
         $configuration = new Configuration();
         $configuration->addMigrationsDirectory($project->namespace.'\\migrations', $project->migrationDirectory);
         $configuration->setCustomTemplate(dirname(__DIR__, 2).'/resources/migration.php.tpl');

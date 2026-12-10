@@ -9,6 +9,8 @@ flowchart TD
     XML --> Build[Commonorm build]
     Build --> Bases[Generated entity/query/repository bases]
     Build --> Glue[Generated enums, types, factory bootstrap]
+    Build --> Manifest[Portable mapping summary JSON]
+    Manifest --> ORM
     Bases --> Concrete[Application concrete classes]
     XML --> Driver[Doctrine XML driver]
     Driver --> ORM[Doctrine ORM]
@@ -87,7 +89,15 @@ CLI list/help/init do not initialize an application logger or database. Init ins
 
 Runtime factory setup uses PHP 8.5 native lazy objects. `ENV=dev` or `test` selects Symfony's in-memory metadata cache. Other environments use its PHP-file cache under commonpub's temporary directory, with cache namespaces incorporating the project and mapping hashes. The generated concrete factory is honored by project bootstrap and data migrations. Explicit connections retain their existing owner.
 
-Production initialization first hashes the mapping catalog and reuses a validated runtime summary through Symfony's filesystem cache. Only cache misses construct mapping models and perform CommonORM XML/XSD validation; enum registration and owned-table filtering run from the typed summary on every initialization. See [runtime cache](RUNTIME-CACHE.md) for invalidation and deployment requirements.
+Build also emits a deterministic `commonorm-mappings.json` beside generated classes. `Runtime\MappingManifest`
+owns this generation/runtime serialization boundary and returns the existing typed `RuntimeMappingInformation`.
+Production reads its validated enum/table summary and portable fingerprint without opening XML or XSD files.
+Freshness is verified during `build --check`, migration configuration, and schema create/update/validate work.
+Absent or incompatible artifacts use the existing content-hashed runtime cache; dev/test ignore artifacts.
+Doctrine retains its standard XML driver and host-local metadata cache. Immutable releases must ship matching
+XML, generated files, and dependencies together; live production XML edits are deliberately not detected.
+
+Without a compatible generated manifest, production initialization hashes the mapping catalog and reuses a validated runtime summary through Symfony's filesystem cache. Only misses on this fallback path construct mapping models and perform CommonORM XML/XSD validation. Enum registration and owned-table filtering run from the typed summary on every initialization, including the manifest path. See [runtime cache](RUNTIME-CACHE.md) for invalidation and deployment requirements.
 
 `Project` owns its default manager; `Scope` is the explicit static query binding. Default lookup rebinds the cached default every time. `Project::useManager()` changes both references and installs the project's existing migration listener once per manager. Low-level `Scope::useManager()` does not change the project's default, allowing migration-specific managers to remain separate. `beginJob()` creates through the configured factory on the retained connection before closing the old identity map. `recoverAfterFailure()` replaces only a closed default and never retries writes. `reset()` releases the cached default and only clears a static binding it owns. Connections and caller transaction resolution remain with their owner.
 

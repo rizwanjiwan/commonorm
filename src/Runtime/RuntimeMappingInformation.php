@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace rizwanjiwan\commonorm\Runtime;
 
-/** Immutable runtime-only projection of validated mappings; never contains connections or models. */
+/** Immutable projection of validated mappings for release artifacts and runtime caches, without models. */
 final class RuntimeMappingInformation
 {
-    /** Content and project identity shared by the summary and Doctrine metadata namespace. */
+    /** Mapping fingerprint shared by the summary and the project-isolated Doctrine metadata namespace. */
     public readonly string $fingerprint;
     /** @var array<array-key, list<string>> DBAL enum names mapped to labels in original ordinal order; PHP coerces numeric names to integer keys. */
     public readonly array $enums;
@@ -27,7 +27,7 @@ final class RuntimeMappingInformation
         $this->tableNames = $tableNames;
     }
 
-    /** Convert at the Symfony serialization boundary; cache only scalar data and lists/maps.
+    /** Convert at the JSON/Symfony serialization boundary; retain only scalar data and lists/maps.
      * @return array{fingerprint: string, enums: array<array-key, list<string>>, tables: list<string>} Cache payload.
      */
     public function toCache(): array

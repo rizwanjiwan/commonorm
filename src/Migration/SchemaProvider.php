@@ -13,6 +13,7 @@ use rizwanjiwan\commonorm\Platform\MySqlPlatform;
 use rizwanjiwan\commonorm\Platform\PlatformInterface;
 use rizwanjiwan\commonorm\Platform\SqlitePlatform;
 use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 
 /** Supplies Doctrine Migrations with the same physical schema used for new database/fixture creation. */
 class SchemaProvider implements DoctrineSchemaProvider
@@ -34,13 +35,14 @@ class SchemaProvider implements DoctrineSchemaProvider
         $this->platforms = $platforms ?? [new MySqlPlatform(), new SqlitePlatform()];
     }
 
-    /** Build a target schema without executing any DDL.
+    /** Check generated mapping freshness and build a target schema without executing any DDL.
      * @return Schema Doctrine DBAL schema suitable for diffing or schema creation.
      * @throws LogicException If the selected database platform has no registered implementation.
      * @throws \Exception If mappings or metadata cannot be loaded.
      */
     public function createSchema(): Schema
     {
+        (new MappingManifest($this->project->configuration()))->assertFresh();
         $manager = $this->project->getDefaultManager();
         $schema = (new SchemaTool($manager))->getSchemaFromMetadata($manager->getMetadataFactory()->getAllMetadata());
         foreach ((new MappingReader())->read($this->project->configuration()) as $model) {
@@ -68,12 +70,13 @@ class SchemaProvider implements DoctrineSchemaProvider
      */
     public function getNotices(): array { return $this->notices; }
 
-    /** Compare mapped tables while retaining Doctrine's migration bookkeeping table.
+    /** Check generated mapping freshness and compare tables while retaining migration history.
      * @return list<string> Platform SQL required to synchronize mapped tables.
      * @throws \Exception If introspection or schema comparison fails.
      */
     public function getUpdateSql(): array
     {
+        (new MappingManifest($this->project->configuration()))->assertFresh();
         $connection = $this->project->getDefaultManager()->getConnection();
         $manager = $connection->createSchemaManager();
         $current = $manager->introspectSchema();

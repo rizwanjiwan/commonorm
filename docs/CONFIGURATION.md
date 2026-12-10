@@ -119,7 +119,7 @@ Put those strings into the shared settings or the application's established comm
 
 In `ENV=dev` and `ENV=test`, Doctrine uses Symfony's `ArrayAdapter` for process-local metadata caching. Other environments use `PhpFilesAdapter` under `Config::getTmpDir()/commonorm-cache`. The cache namespace includes the project and XML content hashes so changed mappings use new metadata. Symfony remains the cache implementation; commonpub supplies the shared settings and temporary root.
 
-Production also uses Symfony's `FilesystemAdapter` to retain a validated runtime summary across requests. The summary holds the mapping fingerprint, enum definitions, and owned tables. Every lookup hashes current mapping contents; unchanged files skip CommonORM XML parsing and validation. Development/test environments still validate directly. See [runtime cache behavior and deployment](RUNTIME-CACHE.md).
+Build generates `commonorm-mappings.json` under `COMMONORM_SOURCE_DIR`. Track this portable mapping fingerprint, enum definitions, and owned-table summary with generated PHP. Production reads a compatible artifact directly without hashing XML; deploy it with matching mappings/classes/dependencies and run `build --check` before deployment. Migration and schema create/update/validate commands reject present stale artifacts without rewriting them. There is no new configuration key. Projects without a compatible artifact retain Symfony's content-hashed runtime summary cache. Development/test environments ignore the artifact and validate directly. See [runtime cache behavior and deployment](RUNTIME-CACHE.md).
 
 ## Explicit configuration for embedding and tests
 

@@ -13,6 +13,7 @@ use rizwanjiwan\commonorm\Mapping\Field;
 use rizwanjiwan\commonorm\Mapping\MappingReader;
 use rizwanjiwan\commonorm\Mapping\Model;
 use rizwanjiwan\commonorm\PrimaryKeyLookup;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 use rizwanjiwan\commonorm\Types\TinyIntType;
 
 /** Deterministic generation of explicit typed methods; editable concrete classes are created once. */
@@ -33,13 +34,15 @@ class Generator
         $this->log = $configuration->logger;
     }
 
-    /** Validate and render the entire build before replacing any owned base files.
+    /** Validate and render the entire build, including its portable mapping summary, before writing.
      * @param bool $check Check generated output without writing files.
      * @return BuildResult Model count and differing paths.
      * @throws \Exception If mappings, relationships, generated syntax, or writes are invalid.
      */
     public function build(bool $check = false): BuildResult
     {
+        $manifest = new MappingManifest($this->configuration);
+        $fingerprint = $manifest->fingerprint();
         $this->models = (new MappingReader())->read($this->configuration);
         $generated = [];
         $editable = [];
@@ -85,8 +88,11 @@ class Generator
         }
         $registry .= "    }\n}\n";
         $generated[$root.'/types/TypeRegistry.php'] = $registry;
+        // Publish the summary last, only after the matching generated bases and concrete files exist.
+        $manifestContents = $manifest->render($this->models, $fingerprint);
         // Preflight all PHP syntax and destination ownership before writing the first file.
         foreach ($generated as $path => $contents) { Files::write($path, $contents, true, true); }
+        Files::write($manifest->path(), $manifestContents, true, true);
         foreach ($editable as $path => $contents) { token_get_all($contents, TOKEN_PARSE); }
         $changed = [];
         foreach ($generated as $path => $contents) {
@@ -95,6 +101,7 @@ class Generator
         foreach ($editable as $path => $contents) {
             if (Files::write($path, $contents, false, $check)) { $changed[] = $path; }
         }
+        if (Files::write($manifest->path(), $manifestContents, true, $check)) { $changed[] = $manifest->path(); }
         $this->log->info('Built '.count($this->models).' model definitions; '.count($changed).' files differ.');
         return new BuildResult(count($this->models), $changed);
     }

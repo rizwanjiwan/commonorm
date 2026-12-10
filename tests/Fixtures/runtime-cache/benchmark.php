@@ -14,6 +14,7 @@ require dirname(__DIR__, 3).'/vendor/autoload.php';
 
 use rizwanjiwan\commonorm\Configuration;
 use rizwanjiwan\commonorm\Generation\Generator;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 
 /** Remove only this benchmark's uniquely allocated temporary tree, including interrupted cache writes.
  * @param string $directory Owned temporary directory.
@@ -39,13 +40,19 @@ try {
     foreach ($paths as $path) { copy($path, $root.'/schema/'.basename($path)); }
     $configuration = new Configuration($root, $argv[2]);
     (new Generator($configuration))->build();
+    $manifestPath = (new MappingManifest($configuration))->path();
+    $manifestContents = file_get_contents($manifestPath);
     $runs = (int) ($argv[3] ?? 20);
     if ($runs < 1) { throw new InvalidArgumentException('RUNS must be positive.'); }
     $baseline = $argv[4] ?? '';
     $opcache = $argv[5] ?? '0';
     $results = [];
-    $modes = $baseline === '' ? ['cold', 'warm'] : ['baseline_warm', 'cold', 'warm'];
+    $modes = $baseline === '' ? ['content_warm', 'cold', 'warm'] : ['baseline_warm', 'content_warm', 'cold', 'warm'];
     foreach ($modes as $mode) {
+        // Compare identical generated projects with and without the portable manifest. Each mode
+        // owns its metadata cache; toggling this fixture file never changes the supplied project.
+        if ($mode === 'content_warm') { unlink($manifestPath); }
+        else { file_put_contents($manifestPath, $manifestContents); }
         $samples = [];
         // Baseline and new warm cases each have one unmeasured priming request. Cold cases
         // use a distinct empty cache directory per process; the OS filesystem cache is not flushed.

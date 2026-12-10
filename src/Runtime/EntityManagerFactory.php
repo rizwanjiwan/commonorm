@@ -47,9 +47,10 @@ class EntityManagerFactory
     }
 
     /** Create a manager with PHP 8.5 native lazy objects and environment-appropriate metadata caching.
-     * Production caches retain a validated runtime summary and Doctrine metadata under the shared
-     * temporary root. Every initialization hashes current mapping contents before reuse. Development
-     * and test environments read and validate mappings directly and keep metadata in memory.
+     * Production reads a generated mapping summary from the release and keeps Doctrine metadata
+     * under the shared temporary root. The manifest avoids XML hashing on immutable releases;
+     * older projects retain content-hashed summaries in temporary storage. Development/test
+     * ignore the manifest, validate mappings directly, and keep metadata in memory.
      * @param Connection|null $connection Explicit caller-owned connection, or configured DBAL connection.
      * @return EntityManager Fresh identity map; bind it to Scope explicitly when using static query access.
      * @throws \Exception If mappings, type registrations, cache, or connection initialization fails.
@@ -85,7 +86,8 @@ class EntityManagerFactory
         return new EntityManager($connection, $orm);
     }
 
-    /** Reuse only a complete summary for this exact project, validation version, and mapping content.
+    /** Prefer a compatible release manifest, then fall back to the content-checked runtime cache.
+     * Manifest freshness is checked by build --check and migration/schema tooling, not live requests.
      * Symfony publishes files by atomic rename. Concurrent misses may repeat validation, but neither
      * readers nor writers share managers or connections. Bad cache values are treated as misses;
      * mapping exceptions remain visible. Cache I/O failures are logged and do not skip validation.
@@ -95,6 +97,13 @@ class EntityManagerFactory
      */
     private function loadRuntimeMappingInformation(): RuntimeMappingInformation
     {
+        if (!$this->configuration->developmentMode) {
+            $information = (new MappingManifest($this->configuration))->load();
+            if ($information !== null) {
+                $this->log->debug('Loaded the generated commonorm mapping manifest.');
+                return $information;
+            }
+        }
         $fingerprint = $this->mappingFingerprint();
         $cache = null;
         $item = null;

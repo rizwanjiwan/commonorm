@@ -62,10 +62,17 @@ vendor/bin/commonorm build --check
 
 `--check` writes nothing and exits with a failure code if output is missing or stale. Generation does not open a database. It validates the whole mapping catalog, relationships, PHP syntax, and existing base-file ownership before writing generated files.
 
+Build also generates `src/Database/commonorm-mappings.json` (under your configured source directory).
+Commit it with the generated PHP and deploy both with the matching XML and locked dependencies.
+Production reads this summary without hashing mappings on every request; `dev`/`test` still validate
+XML directly. Run `build --check` before deployment. Migration and schema create/update/validate commands
+reject a present stale summary. See [runtime caching and deployment](docs/RUNTIME-CACHE.md).
+
 ## Generated and editable files
 
 | Location under `src/Database` | Ownership |
 | --- | --- |
+| `commonorm-mappings.json` | Generated portable mapping summary; track with generated PHP |
 | `entities/base/UserBase.php` | Generated fields, accessors, column/enum constants, typed repository lookup |
 | `entities/User.php` | Created once; application/domain behavior |
 | `query/base/UserQueryBase.php` | Generated named filters, ordering, relationship joins |

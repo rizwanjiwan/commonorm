@@ -8,6 +8,7 @@ use Doctrine\ORM\Tools\Console\Command\ValidateSchemaCommand as DoctrineValidate
 use Doctrine\ORM\Tools\SchemaValidator;
 use rizwanjiwan\commonorm\Migration\SchemaProvider;
 use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -29,7 +30,7 @@ class ValidateSchemaCommand extends DoctrineValidateCommand
         parent::__construct($project);
     }
 
-    /** Check mappings and database synchronization using Doctrine's error-code convention.
+    /** Check artifact freshness, mappings, and database synchronization using Doctrine's error codes.
      * @param InputInterface $input Upstream validation options.
      * @param OutputInterface $output Console output.
      * @return int Zero on success, one for mapping errors, two for schema differences, or their sum.
@@ -37,6 +38,7 @@ class ValidateSchemaCommand extends DoctrineValidateCommand
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        (new MappingManifest($this->project->configuration()))->assertFresh();
         $status = 0;
         if (!$input->getOption('skip-mapping')) {
             $errors = (new SchemaValidator($this->getEntityManager($input), !$input->getOption('skip-property-types')))->validateMapping();

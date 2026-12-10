@@ -15,6 +15,7 @@ use rizwanjiwan\commonorm\Configuration;
 use rizwanjiwan\commonorm\Console\Application;
 use rizwanjiwan\commonorm\Generation\Generator;
 use rizwanjiwan\commonorm\Runtime\Project;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\PhpFilesAdapter;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -331,7 +332,7 @@ class CommonpubConfigurationTest extends PackageTestCase
         self::assertCount(1, glob($this->configuration->root.'/logs/commonorm-*.log'));
     }
 
-    /** Metadata stored beneath shared TMP_DIR is invalidated when an XML mapping changes.
+    /** Legacy projects without a manifest invalidate shared TMP_DIR metadata when XML changes.
      * @return void
      * @throws \Exception If production cache setup or metadata loading fails.
      */
@@ -346,6 +347,8 @@ class CommonpubConfigurationTest extends PackageTestCase
         $path = glob($project->configuration()->mappingDirectory.'/*.dcm.xml')[0];
         file_put_contents($path, str_replace('</entity>', '<field name="name" type="string" length="80" nullable="true"/></entity>', file_get_contents($path)));
         (new Generator($project->configuration()))->build();
+        // Model a pre-manifest release; immutable-release behavior has its own deployment tests.
+        unlink((new MappingManifest($project->configuration()))->path());
         $manager = $project->getDefaultManager();
         $class = $this->generated('entities\\Document');
         self::assertSame(80, $manager->getClassMetadata($class)->getFieldMapping('name')->length);

@@ -6,12 +6,14 @@ namespace Tests;
 
 use rizwanjiwan\commonorm\Configuration;
 use rizwanjiwan\commonorm\Generation\Generator;
+use rizwanjiwan\commonorm\Runtime\MappingManifest;
 use Symfony\Component\Cache\Adapter\FilesystemAdapter;
 
 /** Independent processes share only mapping/generated files and Symfony's on-disk caches. */
 class RuntimeMappingCacheTest extends PackageTestCase
 {
-    /** Prepare generated models once; child processes cannot inherit readers, types, or managers.
+    /** Prepare models without a manifest to exercise the backwards-compatible content cache.
+     * Child processes cannot inherit readers, types, or managers. Manifest tests cover the fast path.
      * @return void
      * @throws \Exception If mapping generation fails.
      */
@@ -21,6 +23,7 @@ class RuntimeMappingCacheTest extends PackageTestCase
         mkdir($this->configuration->mappingDirectory);
         $this->writeMapping('Item', 'items');
         (new Generator($this->configuration))->build();
+        unlink((new MappingManifest($this->configuration))->path());
     }
 
     /** A second process registers enums and serves metadata without either XML reader loading files.
@@ -68,6 +71,7 @@ class RuntimeMappingCacheTest extends PackageTestCase
         $this->probe();
         $this->writeMapping('Extra', 'extra_items');
         (new Generator($this->configuration))->build();
+        unlink((new MappingManifest($this->configuration))->path());
         $added = $this->probe();
         self::assertTrue($added['reader_loaded']);
         self::assertSame(['extra_items' => true, 'items' => true], $added['tables']);
@@ -85,6 +89,7 @@ class RuntimeMappingCacheTest extends PackageTestCase
     {
         $this->writeMapping('Other', 'other_items');
         (new Generator($this->configuration))->build();
+        unlink((new MappingManifest($this->configuration))->path());
         self::assertTrue($this->probe()['other_owned']);
         unlink($this->mappingPath('Other'));
         $changed = $this->probe();
@@ -171,6 +176,7 @@ class RuntimeMappingCacheTest extends PackageTestCase
         $second = new Configuration($this->configuration->root.'/second', $this->configuration->namespace,
             temporaryDirectory: $this->configuration->temporaryDirectory);
         (new Generator($second))->build();
+        unlink((new MappingManifest($second))->path());
         self::assertTrue($this->probe(root: $second->root)['reader_loaded']);
         self::assertFalse($this->probe(root: $second->root)['reader_loaded']);
     }
