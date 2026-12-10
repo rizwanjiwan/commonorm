@@ -378,3 +378,73 @@ clone; invalid child shapes fail before SQL or parent parameter transfer.
 Only unique opted-in `commonorm_test_...` databases and the package's disposable
 Docker services were used. These checks do not establish consuming-application
 integration, publication, or deployment. Changes remain uncommitted.
+
+## Related EXISTS acceptance validation, issue #12 (2026-12-09)
+
+Validation started from clean revision `2e64093` in the existing checkout. Both
+unchanged baselines passed before the approved test/documentation changes on
+`codex/validate-related-exists`. No runtime or generator change was needed.
+
+| Check | Result |
+| --- | --- |
+| Unchanged non-MySQL baseline, PHP **8.6.0**, SQLite **3.54.1** | **426 tests, 9,195 assertions; passed** |
+| Unchanged full Docker baseline, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **670 tests, 21,585 assertions; no failures, 1 existing platform skip** |
+| Focused related-query and generation contracts, PHP **8.6.0**, SQLite | **19 tests, 177 assertions; passed** |
+| Focused related-query and generation contracts, PHP **8.5.13**, SQLite/MySQL | **33 tests, 343 assertions; passed** |
+| Final full non-MySQL suite, PHP **8.6.0**, SQLite **3.54.1** | **426 tests, 9,249 assertions; passed** |
+| Final full Docker suite, PHP **8.5.13**, SQLite **3.46.1**, MySQL **8.4.13** | **670 tests, 21,693 assertions; no failures, 1 existing platform skip** |
+| All **42 PHP snippets** in `QUERIES.md`, parsed as programs or class members | **Passed on PHP 8.6.0 and 8.5.13** |
+| Changed test PHP syntax and `git diff --check` | **Passed** |
+
+The installed dependencies were Doctrine ORM **3.8.0**, DBAL **4.6.0**, and PHPUnit
+**12.5.48**. Full-suite observed memory remained **235 MB** on the host and
+**412 MB** in Docker, within the existing **512M** package-test limit. The sole
+skip was `MySqlChildLookupTest::testTextKeysOnSqlite`, whose TEXT primary/foreign
+keys MySQL cannot support with the fixture's definitions. Every related-query
+contract ran on both databases without a skip.
+
+The focused commands were:
+
+```sh
+composer test -- --exclude-group mysql --filter 'RelatedQueryTest|GenerationContractTest'
+docker compose run --build --rm php php vendor/bin/phpunit --filter 'RelatedQueryTest|GenerationContractTest' --display-skipped
+```
+
+The full checks used `composer test -- --exclude-group mysql` on the host and
+`docker compose run --build --rm php` in Docker, adding `--display-skipped` to the
+final container's PHPUnit command. Compose supplies the explicit MySQL opt-in and
+test credentials. Only unique `commonorm_test_...` databases were created/dropped.
+
+The existing result, SQL-count, and hydration tests passed again. Together with
+the strengthened regression coverage, they establish:
+
+1. EXISTS/NOT EXISTS, empty child sets, same-row restrictions, and nested scopes
+   retain their documented meaning. Enum/date conversion and independent
+   association, derived-parent, and composite-child fixtures pass on both engines.
+2. Named OR replacement/clearing owns all child bindings. Sibling aliases,
+   parameter collisions, completed parent clones, and retained child snapshots
+   remain independent.
+3. A supported nonempty second page uses exactly **2 SELECTs**, count plus root
+   rows, without duplicate roots, child hydration, a root collection join,
+   row-selection DISTINCT, or an identifier-window fetch.
+4. Unfinished scopes and closed children reject reads, writes, and cloning before
+   SQL. Mode selection remains explicit, including last-selection-wins behavior;
+   the generated completion method declares `end(): void`.
+5. Unsupported child limits, offsets, ordering, fetch/custom selections, DISTINCT,
+   collection pagination, GROUP BY, HAVING, INDEX BY, and hints reject before SQL.
+   The new binding checks retain the parent's existing predicate, parameter
+   object, and value without importing the rejected child's binding.
+6. A deliberately stale query base and child subtype are detected and restored.
+   Concrete entity, query, and repository files retain application-owned edits,
+   and the follow-up generation check is clean. Child types still inherit the
+   concrete application's alias-aware methods.
+
+The [query guide](QUERIES.md#related-record-exists-and-not-exists) now includes a
+complete alias-aware custom-method example and makes the rejection boundaries
+and inverse relationship direction explicit. These scopes do not provide a
+general owning-side join traversal API.
+
+The package acceptance checks pass on the exact runtimes above. PHP examples
+were parsed without executing application code. These fixture query counts do
+not establish production timings or execution plans; consuming-application
+integration and rollout remain separate. Changes remain local and uncommitted.

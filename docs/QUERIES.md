@@ -736,6 +736,9 @@ $export = $query->find(); // Still unlimited; roots are hydrated once each.
 Use a child scope when the question is whether a matching related row exists. For example, if
 `Communication` has a mapped owning `file` association, generation adds
 `FileQuery::useCommunicationQuery()`. `File` needs no inverse communication collection.
+This scope filters files by their communications. For the owning-side communication-to-file
+relationship, use the generated `filterByFile()`, `filterByFileId()`, or `joinFile()` methods;
+these EXISTS scopes do not supply a general owning-side `useFileQuery()` traversal API.
 
 ```php
 $files = FileQuery::create($manager)->filterByTenantId($authorizedTenantId);
@@ -774,10 +777,13 @@ parent, executing/cloning a child, closing twice, and changing a closed child th
 A missing mode can be corrected on the same open scope before calling `end()` again.
 
 Child predicates reject limits, offsets, ordering, fetch selections, DISTINCT, collection
-pagination, grouping, indexing, and query hints at `end()`. These query features cannot be carried
-into this EXISTS contract without changing or discarding their meaning. Normal nonfetch joins
-remain available inside the child. An unrestricted child scope means any related row for EXISTS,
-or no related rows for NOT EXISTS. A nullable, unassociated child cannot match an unrelated parent.
+pagination, `GROUP BY`, `HAVING`, `INDEX BY`, and query hints at `end()`. Rejection executes no SQL
+and does not attach the child predicate or transfer its bindings to the parent. Correct the child
+shape before retrying `end()`; its parent remains blocked while that child is open.
+These query features cannot be carried into this EXISTS contract without changing or discarding
+their meaning. Normal nonfetch joins remain available inside the child. An unrestricted child scope
+means any related row for EXISTS, or no related rows for NOT EXISTS. A nullable, unassociated child
+cannot match an unrelated parent.
 An empty child `IN` list matches no children; NOT EXISTS over that scope therefore includes every
 otherwise matching parent.
 
@@ -825,6 +831,29 @@ use `<child-root>_related_<association>` inside child scopes. Use those assigned
 joined expressions. Keep expressions developer-owned and caller values parameter-bound through
 `addFilter()` or `bindValue()`/`appendCondition()`. Child query constructors must leave a fresh
 query; apply restrictions through methods after `use...Query()`.
+
+For example, put this method on the concrete `CommunicationQuery` when `created` is mapped as
+`commonorm_timestamp`. It works on an ordinary communication query and on the generated child
+subtype because it uses the current root alias:
+
+```php
+/** Restrict creation time on the current query root, including inside a related child scope.
+ * @param DateTimeImmutable $cutoff Exclusive creation cutoff.
+ * @return static This query with an additional age restriction.
+ * @throws \InvalidArgumentException If the comparison is invalid.
+ * @throws \LogicException If a child is closed or another child scope is unfinished.
+ */
+public function filterByOlderThan(DateTimeImmutable $cutoff): static
+{
+    $this->addFilter($this->rootAlias.'.created', $cutoff, Comparison::LESS_THAN, 'commonorm_timestamp');
+    return $this;
+}
+```
+
+Use the application's imports for `DateTimeImmutable` and its generated `Comparison` enum. After
+opening a child, `->asExists()->filterByOlderThan($cutoff)->end()` captures this restriction on
+the retained parent. Reusing the closed child for reads, writes, or cloning throws `LogicException`
+before SQL, just as it does while the child is open.
 
 ### Relationship names, regeneration, and query cost
 

@@ -183,9 +183,11 @@ class RelatedQueryTest extends PackageTestCase
         self::assertCount(4, $names);
     }
 
-    /** Child types inherit concrete application methods while ordinary queries keep their existing API.
+    /** Rebuild stale query bases and child subtypes while preserving concrete application classes.
+     * Child subtypes retain inherited application methods and end(): void; ordinary queries keep
+     * their existing API without related-only mode or completion methods.
      * @return void
-     * @throws \Exception If generation, reflection, or execution fails.
+     * @throws \Exception If generation, file preservation, reflection, or execution fails.
      */
     public function testGeneratedSubtypeAndConcreteFilesSurviveRebuilds(): void
     {
@@ -203,11 +205,28 @@ class RelatedQueryTest extends PackageTestCase
         try { $childClass::create($this->project->getDefaultManager())->exists(); self::fail('Standalone child subtypes must also reject terminal execution.'); }
         catch (LogicException $exception) { self::assertStringContainsString('child query scopes cannot execute', $exception->getMessage()); }
         self::assertSame($childClass, (string) (new ReflectionMethod($this->generated('query\\FileQuery'), 'useCommunicationQuery'))->getReturnType());
-        $path = $this->configuration->sourceDirectory.'/query/CommunicationQuery.php';
-        $source = file_get_contents($path);
-        (new Generator($this->configuration))->build();
-        self::assertSame($source, file_get_contents($path));
-        self::assertSame([], (new Generator($this->configuration))->build(true)->changedPaths);
+        self::assertSame('void', (string) (new ReflectionMethod($childClass, 'end'))->getReturnType());
+        $root = $this->configuration->sourceDirectory;
+        $concreteSources = [];
+        foreach (['entities/Communication.php', 'query/CommunicationQuery.php', 'query/FileQuery.php', 'repositories/CommunicationRepository.php'] as $relativePath) {
+            $path = $root.'/'.$relativePath;
+            $source = file_get_contents($path)."\n// Application-owned related-query fixture.\n";
+            file_put_contents($path, $source);
+            $concreteSources[$path] = $source;
+        }
+        $generatedSources = [];
+        foreach (['query/base/FileQueryBase.php', 'query/child/CommunicationChildQuery.php'] as $relativePath) {
+            $path = $root.'/'.$relativePath;
+            $source = file_get_contents($path);
+            $generatedSources[$path] = $source;
+            file_put_contents($path, $source."\n// Stale generated query fixture.\n");
+        }
+        $generator = new Generator($this->configuration);
+        self::assertEqualsCanonicalizing(array_keys($generatedSources), $generator->build(true)->changedPaths);
+        $generator->build();
+        foreach ($generatedSources as $path => $source) { self::assertSame($source, file_get_contents($path)); }
+        foreach ($concreteSources as $path => $source) { self::assertSame($source, file_get_contents($path)); }
+        self::assertSame([], $generator->build(true)->changedPaths);
         $query = $this->fileQuery()->filterById(1);
         $query->useCommunicationQuery()->asExists()->joinFile()->filterByFileId(1)
             ->filterByOlderThan(new DateTimeImmutable('2026-01-02'))->end();
@@ -269,11 +288,12 @@ class RelatedQueryTest extends PackageTestCase
         self::assertFalse($equal->exists());
     }
 
-    /** Missing mode and unfinished scopes fail before SQL while permitting the caller to finish correctly.
+    /** Unfinished scopes can be completed, while closed children reject all execution and reuse.
+     * Every rejected operation must stop before SQL, including child deletes and cloning after end().
      * @return void
      * @throws \Exception If fixture setup or the recovered query fails.
      */
-    public function testUnfinishedScopesCannotExecuteOrClone(): void
+    public function testUnfinishedAndClosedScopesCannotExecuteOrClone(): void
     {
         $this->buildFixture();
         $query = $this->fileQuery();
@@ -293,18 +313,31 @@ class RelatedQueryTest extends PackageTestCase
         }
         try { $child->end(); self::fail('A child requires an explicit mode.'); }
         catch (LogicException $exception) { self::assertStringContainsString('asExists()', $exception->getMessage()); }
-        self::assertSame([], $this->selectSql());
+        self::assertSame([], $this->queries->getRecords());
         $child->asNotExists()->asExists()->end();
         self::assertTrue($query->exists());
-        foreach (['end', 'asExists', 'filterByType'] as $operation) {
+        $this->queries->clear();
+        foreach (['end', 'asExists', 'asNotExists', 'filterByType'] as $operation) {
             try {
                 if ($operation === 'filterByType') { $child->filterByType('Sms'); } else { $child->$operation(); }
                 self::fail('A closed child must reject '.$operation.'.');
             } catch (LogicException $exception) { self::assertStringContainsString('closed', $exception->getMessage()); }
         }
+        foreach (['find', 'findOne', 'exists', 'count', 'paginate', 'delete', 'deleteBulk', 'clone'] as $operation) {
+            try {
+                match ($operation) {
+                    'find' => $child->find(), 'findOne' => $child->findOne(), 'exists' => $child->exists(),
+                    'count' => $child->count(), 'paginate' => $child->paginate(1, 1), 'delete' => $child->delete(),
+                    'deleteBulk' => $child->deleteBulk(), 'clone' => clone $child,
+                };
+                self::fail('A closed child must reject '.$operation.'.');
+            } catch (LogicException $exception) { self::assertStringContainsString('child query scopes cannot execute or clone', $exception->getMessage()); }
+        }
+        self::assertSame([], $this->queries->getRecords());
     }
 
-    /** Unsupported child shapes are rejected before their limits, ordering, or selections can be lost.
+    /** Unsupported child shapes fail without SQL or changes to existing parent predicates/bindings.
+     * Include HAVING and INDEX BY alongside the public ordering, selection, and pagination boundaries.
      * @return void
      * @throws \Exception If fixture generation fails.
      */
@@ -312,19 +345,27 @@ class RelatedQueryTest extends PackageTestCase
     {
         $this->buildFixture();
         $this->queries->clear();
-        foreach (['limit', 'offset', 'ordering', 'fetch', 'distinct', 'collection', 'group', 'hint', 'selection'] as $shape) {
-            $parent = $this->fileQuery();
-            $child = $parent->useCommunicationQuery()->asExists();
+        foreach (['limit', 'offset', 'ordering', 'fetch', 'distinct', 'collection', 'group', 'having', 'index', 'hint', 'selection'] as $shape) {
+            $parent = $this->fileQuery()->filterByTenantId(1);
+            $parentBuilder = $this->builder($parent);
+            $parentDql = $parentBuilder->getDQL();
+            $parentParameter = $parentBuilder->getParameters()->first();
+            $child = $parent->useCommunicationQuery()->asExists()->filterByType('Email');
             $builder = $this->builder($child);
+            $alias = $builder->getRootAliases()[0];
             match ($shape) {
                 'limit' => $child->limit(1), 'offset' => $builder->setFirstResult(1), 'ordering' => $child->orderById(),
                 'fetch' => $child->joinFile(true), 'distinct' => $child->distinct(), 'collection' => $child->withCollectionPagination(),
-                'group' => $builder->groupBy($builder->getRootAliases()[0].'.id'), 'hint' => $builder->setHint('unsupported', true),
+                'group' => $builder->groupBy($alias.'.id'), 'having' => $builder->having('1 = 1'),
+                'index' => $builder->indexBy($alias, $alias.'.id'), 'hint' => $builder->setHint('unsupported', true),
                 'selection' => $builder->select('1'),
             };
             try { $child->end(); self::fail('Unsupported child '.$shape.' must be rejected.'); }
             catch (LogicException $exception) { self::assertStringContainsString('Child predicates require', $exception->getMessage()); }
-            self::assertCount(0, $this->builder($parent)->getParameters());
+            self::assertSame($parentDql, $parentBuilder->getDQL());
+            self::assertSame([$parentParameter], $parentBuilder->getParameters()->toArray());
+            self::assertSame(1, $parentParameter->getValue());
+            self::assertSame([], $this->queries->getRecords());
         }
         $parent = $this->fileQuery();
         $child = $parent->useCommunicationQuery()->asExists();
@@ -338,7 +379,7 @@ class RelatedQueryTest extends PackageTestCase
             } catch (LogicException $exception) { self::assertStringContainsString('open child', $exception->getMessage()); }
         }
         $child->end();
-        self::assertSame([], $this->selectSql());
+        self::assertSame([], $this->queries->getRecords());
     }
 
     /** Reserved aliases are skipped and manually conflicting aliases/bindings fail before attachment.
