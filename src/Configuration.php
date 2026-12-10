@@ -40,9 +40,9 @@ class Configuration
     public readonly array $connection;
     /** Application PSR logger; normal shared loading supplies commonpub's named logger. */
     public readonly LoggerInterface $logger;
-    /** Absolute shared temporary root containing production metadata cache files. */
+    /** Absolute shared temporary root containing production runtime summaries and metadata cache files. */
     public readonly string $temporaryDirectory;
-    /** Whether metadata remains process-local for a development/test environment. */
+    /** Whether mappings are validated directly and metadata remains process-local for development/test. */
     public readonly bool $developmentMode;
 
     /** Capture explicit settings without initializing commonpub's process-wide application state.
@@ -55,7 +55,7 @@ class Configuration
      * @param string $fixtureDirectory Relative fixture path.
      * @param LoggerInterface|null $logger Application logger, or a silent PSR logger.
      * @param string|null $temporaryDirectory Absolute temporary/cache root; defaults beneath this project.
-     * @param string $environment Application environment; dev/test use development metadata caching.
+     * @param string $environment Application environment; dev/test validate mappings directly and keep metadata in memory.
      * @return void
      * @throws InvalidArgumentException If paths escape the project or the namespace is invalid.
      */

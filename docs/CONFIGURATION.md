@@ -119,6 +119,8 @@ Put those strings into the shared settings or the application's established comm
 
 In `ENV=dev` and `ENV=test`, Doctrine uses Symfony's `ArrayAdapter` for process-local metadata caching. Other environments use `PhpFilesAdapter` under `Config::getTmpDir()/commonorm-cache`. The cache namespace includes the project and XML content hashes so changed mappings use new metadata. Symfony remains the cache implementation; commonpub supplies the shared settings and temporary root.
 
+Production also uses Symfony's `FilesystemAdapter` to retain a validated runtime summary across requests. The summary holds the mapping fingerprint, enum definitions, and owned tables. Every lookup hashes current mapping contents; unchanged files skip CommonORM XML parsing and validation. Development/test environments still validate directly. See [runtime cache behavior and deployment](RUNTIME-CACHE.md).
+
 ## Explicit configuration for embedding and tests
 
 Applications that already own typed connection settings or a test logger may inject them directly. This does not initialize commonpub's global configuration or logger:

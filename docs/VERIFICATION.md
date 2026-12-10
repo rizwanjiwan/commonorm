@@ -511,3 +511,23 @@ key/sort/fetch shapes, authorization of related data, concurrent changes,
 snapshot choices, child-size and buffering limits, partial-output handling, and
 the measurements required for consuming-application adoption. No consuming
 application was edited, converted, benchmarked, or deployed.
+
+## Runtime mapping cache checks
+
+On December 10, 2026, the unchanged baseline passed on PHP 8.6.0:
+`composer test -- --exclude-group mysql` reported **604 tests / 11,132 assertions**.
+After the runtime-summary change, the same command passed **619 tests / 11,305
+assertions**. The focused cache regression suite passed **15 tests / 164 assertions**
+in fresh child processes.
+
+The final full Docker run used **PHP 8.5.13**, Doctrine ORM **3.8.0**, DBAL **4.6.0**,
+and Symfony Cache **8.2.0** against the compose-managed **MySQL 8.4** service. It
+passed **1,016 tests / 25,222 assertions**, with one expected skip:
+`MySqlChildLookupTest::testTextKeysOnSqlite`, because MySQL does not support that
+SQLite TEXT-primary-key scenario. Tests used only uniquely named disposable package
+databases. No application database/configuration was selected or changed.
+
+The [runtime cache report](RUNTIME-CACHE.md) documents cold/warm separate-process
+benchmarks, explicit OPcache settings, proof that XML readers are bypassed when warm,
+and Track's upgrade/deployment steps. These checks establish package behavior, not
+production integration, endpoint performance, publication, or deployment.
